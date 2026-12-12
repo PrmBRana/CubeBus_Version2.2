@@ -1166,20 +1166,20 @@ namespace OpenBirdsOperation
 
             if (cmbAddrPreset != null && cmbAddrPreset.SelectedIndex == 5)
             {
-                partBase = 0x05800000u;
+                partBase = 0x05600000u;
                 op3 = 0xF6; // CAM NIR
             }
 
             uint addr = partBase;
             if (txtStartAddr != null && TryParseHexAddress(txtStartAddr.Text, out uint enteredAddr))
             {
-                if (enteredAddr >= 0x05800000u && enteredAddr < 0x06800000u)
+                if (enteredAddr >= 0x05600000u && enteredAddr < 0x06400000u)
                 {
-                    partBase = 0x05800000u;
+                    partBase = 0x05600000u;
                     addr = enteredAddr;
                     op3 = 0xF6; // CAM NIR
                 }
-                else if (enteredAddr >= 0x04800000u && enteredAddr < 0x05800000u)
+                else if (enteredAddr >= 0x04800000u && enteredAddr < 0x05600000u)
                 {
                     partBase = 0x04800000u;
                     addr = enteredAddr;

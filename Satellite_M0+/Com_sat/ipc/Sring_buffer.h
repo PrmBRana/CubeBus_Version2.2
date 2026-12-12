@@ -93,6 +93,47 @@ struct shared_ring_rx
   ((volatile struct shared_ring_rx *)IPC_RING_RX_BASE)
 
 /* ------------------------------------------------------------
+ * Shared Satellite Status (M0+ <-> M4)
+ * Located at 0x20008200 in shared SRAM2
+ * ------------------------------------------------------------ */
+#define IPC_SHARED_STATUS_BASE 0x20008200UL
+#define SHARED_STATUS_MAGIC    0x53544154UL /* "STAT" */
+
+#define SAT_POWER_MODE_NORMAL    0U  /* V_bat > 3.66 V */
+#define SAT_POWER_MODE_SAFE      1U  /* 3.48 V <= V_bat <= 3.66 V */
+#define SAT_POWER_MODE_CRITICAL  2U  /* V_bat < 3.48 V */
+
+struct shared_status_s
+{
+  volatile uint32_t magic;
+  volatile uint32_t downlink_active;
+  volatile uint32_t m4_paused;
+  volatile uint32_t power_mode;
+  volatile uint32_t batt_mv;
+};
+
+#define SHARED_STATUS \
+  ((volatile struct shared_status_s *)IPC_SHARED_STATUS_BASE)
+
+static inline uint32_t sat_get_power_mode(void)
+{
+  if (SHARED_STATUS->magic == SHARED_STATUS_MAGIC)
+    {
+      return SHARED_STATUS->power_mode;
+    }
+  return SAT_POWER_MODE_NORMAL;
+}
+
+static inline uint32_t sat_get_batt_mv(void)
+{
+  if (SHARED_STATUS->magic == SHARED_STATUS_MAGIC)
+    {
+      return SHARED_STATUS->batt_mv;
+    }
+  return 0U;
+}
+
+/* ------------------------------------------------------------
  * IPCC doorbells
  * ------------------------------------------------------------ */
 #ifndef IPCC_BASE

@@ -104,7 +104,7 @@ FAR struct spi_dev_s *stm32wl5_spibus_initialize(int bus);
  */
 
 #define ADC_VREF_FULLSCALE  2.500f
-#define ADC_MAX_COUNTS      4096.0f
+#define ADC_MAX_COUNTS      4095.0f
 
 /* ADC1 voltage divider (Sheet 6): R_top = 1.1k, R_bot = 931R -> V_in = V_pin * (2031 / 931) */
 #define ADC1_VDIV_SLOPE       ((1100.0f + 931.0f) / 931.0f)
@@ -168,7 +168,9 @@ FAR struct spi_dev_s *stm32wl5_spibus_initialize(int bus);
 
 #define SAT_STATUS_ANT_DEPLOYED     (1UL << 5)  /* Antenna deployment completed */
 #define ANT_DEPLOY_WAIT_SEC         1800UL      /* 30 minutes after boot */
-#define ANT_BURNER_DURATION_SEC     10UL        /* 10 seconds burn wire + EN_UNREG ON */
+#define ANT_BURNER_DURATION_SEC     8UL         /* 8 seconds burn wire ON per pulse */
+#define ANT_BURNER_OFF_SEC          10UL        /* 10 seconds OFF between pulses */
+#define ANT_BURNER_PULSES           3UL         /* 3 pulses: 8s ON, 10s OFF, 8s ON, 10s OFF, 8s ON */
 #define ANT_UNREG_SETTLE_US         200000U     /* 200 ms settle after EN_UNREG HIGH */
 #define ANT_DEPLOY_MAX_ATTEMPTS     3UL         /* Deploy 3 times (once per 24h) before setting ANT_FLAG=1 */
 /* 32 bytes (4 x 64-bit double-words for STM32WL55 internal flash) */
@@ -509,6 +511,31 @@ static void perform_telemetry_cycle(void)
       printf("[OBC_MAIN] ADC1 read successful: %d samples\n", ret);
 
       display_adc1_telemetry(adc1_data);
+
+      float batt_v = convert_channel(adc1_data[0], &g_adc1_cfg[0], NULL, NULL);
+      uint32_t prev_mode = sat_get_power_mode();
+      uint32_t new_mode;
+      if (batt_v > 3.66f)
+        {
+          new_mode = SAT_POWER_MODE_NORMAL;
+        }
+      else if (batt_v >= 3.48f)
+        {
+          new_mode = SAT_POWER_MODE_SAFE;
+        }
+      else
+        {
+          new_mode = SAT_POWER_MODE_CRITICAL;
+        }
+      sat_set_power_mode(new_mode, (uint32_t)(batt_v * 1000.0f));
+      if (new_mode != prev_mode)
+        {
+          const char *mname = (new_mode == SAT_POWER_MODE_NORMAL) ? "NORMAL (>3.66V)" :
+                              (new_mode == SAT_POWER_MODE_SAFE)   ? "SAFE (3.48-3.66V)" :
+                                                                    "CRITICAL (<3.48V)";
+          printf("[OBC_MAIN] [POWER_MODE] Transition -> %s (V_bat=%.2f V)\n",
+                 mname, (double)batt_v);
+        }
     }
   else
     {
@@ -1636,6 +1663,7 @@ static void flush_cam_write_buf_to_rb(uint32_t frame_id, uint8_t *write_buf,
 #define WL55_GPIOB_OTYPER         (*(volatile uint32_t *)0x48000404UL)
 #define WL55_GPIOB_OSPEEDR        (*(volatile uint32_t *)0x48000408UL)
 #define WL55_GPIOB_PUPDR          (*(volatile uint32_t *)0x4800040CUL)
+#define WL55_GPIOB_IDR            (*(volatile uint32_t *)0x48000410UL)
 #define WL55_GPIOB_ODR            (*(volatile uint32_t *)0x48000414UL)
 #define WL55_GPIOB_BSRR           (*(volatile uint32_t *)0x48000418UL)
 
@@ -1754,6 +1782,100 @@ static void ant_burner_set(bool enable)
     {
       WL55_GPIOA_BSRR = (1UL << (15 + 16)); /* PA15 LOW (BURNER_SIGNAL OFF) */
     }
+}
+
+/* Kill Switch GPIOB pins (from schematic):
+ *   PB4  = KILL_SWITCH_EN    (Output)
+ *   PB1  = KILL_SWITCH2_+    (Output)
+ *   PB2  = KILL_SWITCH2_-    (Output)
+ *   PB3  = KILL_SWITCH2_STAT (Input)
+ *   PB5  = KILL_SWITCH1_+    (Output)
+ *   PB6  = KILL_SWITCH1_-    (Output)
+ *   PB7  = KILL_SWITCH1_STAT (Input)
+ *   PB13 = KILL_SWITCH_ON    (Input - operational status)
+ */
+static void obc_kill_switch_init(void)
+{
+  irqstate_t flags = enter_critical_section();
+  WL55_RCC_AHB2ENR |= (1UL << 1); /* GPIOB clock */
+
+  /* Outputs: PB1, PB2, PB4, PB5, PB6 -> Output Push-Pull, LOW */
+  static const uint8_t out_pins[] = { 1, 2, 4, 5, 6 };
+  for (size_t i = 0; i < sizeof(out_pins); i++)
+    {
+      uint32_t p = out_pins[i];
+      WL55_GPIOB_BSRR    = (1UL << (p + 16U));
+      WL55_GPIOB_MODER   = (WL55_GPIOB_MODER   & ~(3UL << (p * 2U))) | (1UL << (p * 2U));
+      WL55_GPIOB_OTYPER &= ~(1UL << p);
+      WL55_GPIOB_OSPEEDR = (WL55_GPIOB_OSPEEDR & ~(3UL << (p * 2U))) | (1UL << (p * 2U));
+      WL55_GPIOB_PUPDR  &= ~(3UL << (p * 2U));
+    }
+
+  /* Inputs: PB3 (KS2_STAT), PB7 (KS1_STAT), PB13 (KS_ON) -> Input, No Pull */
+  static const uint8_t in_pins[] = { 3, 7, 13 };
+  for (size_t i = 0; i < sizeof(in_pins); i++)
+    {
+      uint32_t p = in_pins[i];
+      WL55_GPIOB_MODER &= ~(3UL << (p * 2U));
+      WL55_GPIOB_PUPDR &= ~(3UL << (p * 2U));
+    }
+
+  leave_critical_section(flags);
+}
+
+static bool obc_kill_switch_control(bool enable)
+{
+  obc_kill_switch_init();
+
+  uint8_t status1_init = (uint8_t)((WL55_GPIOB_IDR >> 7)  & 1UL); /* PB7: KILL_SWITCH1_STAT */
+  uint8_t status2_init = (uint8_t)((WL55_GPIOB_IDR >> 3)  & 1UL); /* PB3: KILL_SWITCH2_STAT */
+  uint8_t ks_on_init   = (uint8_t)((WL55_GPIOB_IDR >> 13) & 1UL); /* PB13: KILL_SWITCH_ON */
+
+  printf("[OBC_MAIN] [KILL_SW] Initial: KS1_STAT(PB7)=%u KS2_STAT(PB3)=%u KS_ON(PB13)=%u\n",
+         status1_init, status2_init, ks_on_init);
+
+  /* Step 1: Enable KILL_SWITCH_EN (PB4) */
+  WL55_GPIOB_BSRR = (1UL << 4);
+  usleep(2000);
+
+  /* Step 2: Drive KILL_SWITCH2_+ (PB1) & KILL_SWITCH2_- (PB2), then read KILL_SWITCH2_STAT (PB3) */
+  if (enable)
+    {
+      WL55_GPIOB_BSRR = (1UL << (2 + 16)); /* PB2 = LOW */
+      WL55_GPIOB_BSRR = (1UL << 1);        /* PB1 = HIGH */
+    }
+  else
+    {
+      WL55_GPIOB_BSRR = (1UL << (1 + 16)); /* PB1 = LOW */
+      WL55_GPIOB_BSRR = (1UL << 2);        /* PB2 = HIGH */
+    }
+  usleep(5000);
+  uint8_t status2 = (uint8_t)((WL55_GPIOB_IDR >> 3) & 1UL);
+
+  /* Step 3: Drive KILL_SWITCH1_+ (PB5) & KILL_SWITCH1_- (PB6), then read KILL_SWITCH1_STAT (PB7) */
+  if (enable)
+    {
+      WL55_GPIOB_BSRR = (1UL << (6 + 16)); /* PB6 = LOW */
+      WL55_GPIOB_BSRR = (1UL << 5);        /* PB5 = HIGH */
+    }
+  else
+    {
+      WL55_GPIOB_BSRR = (1UL << (5 + 16)); /* PB5 = LOW */
+      WL55_GPIOB_BSRR = (1UL << 6);        /* PB6 = HIGH */
+    }
+  usleep(10000);
+  uint8_t status1 = (uint8_t)((WL55_GPIOB_IDR >> 7) & 1UL);
+
+  /* Step 4: Disable KILL_SWITCH_EN (PB4 = LOW) and check KILL_SWITCH_ON (PB13) */
+  WL55_GPIOB_BSRR = (1UL << (4 + 16));
+  usleep(2000);
+  uint8_t ks_on = (uint8_t)((WL55_GPIOB_IDR >> 13) & 1UL);
+
+  printf("[OBC_MAIN] [KILL_SW] %s -> KS1_STAT(PB7)=%u KS2_STAT(PB3)=%u KS_ON(PB13)=%u (%s)\n",
+         enable ? "ENABLED" : "DISABLED",
+         status1, status2, ks_on,
+         ks_on ? "OPERATIONAL" : "NOT_OPERATIONAL");
+  return true;
 }
 
 /* On command: first power ON PA0 (5V DC/DC) and PA12 (3.3V DC/DC), then trigger PC13 (MSN Board).
@@ -2071,6 +2193,8 @@ static size_t camera_capture_via_lpuart1(void)
       size_t eoi_captured_len = 0;
 
       int current_photo = 1;
+      bool in_cam_log = false;
+      uint8_t cam_log_cad9 = 0;
       bool in_photo = false;
       bool seen_eoi = false;
       unsigned int eoi_count = 0;
@@ -2211,6 +2335,55 @@ static size_t camera_capture_via_lpuart1(void)
 
                   if (!in_photo)
                     {
+                      if (in_cam_log)
+                        {
+                          write_buf[write_buf_len++] = b;
+                          if (write_buf_len >= (CHUNK_SIZE + 2))
+                            {
+                              push_cam_chunk_to_rb(3, write_buf, CHUNK_SIZE, 0, 0);
+                              write_buf_len -= CHUNK_SIZE;
+                              memmove(write_buf, &write_buf[CHUNK_SIZE], write_buf_len);
+                            }
+                          if (prev_b == 0xCA && b == 0xD9)
+                            {
+                              cam_log_cad9++;
+                              if (cam_log_cad9 >= 5)
+                                {
+                                  flush_cam_write_buf_to_rb(3, write_buf, &write_buf_len, true);
+                                  in_cam_log = false;
+                                  prev_b = 0;
+                                  continue;
+                                }
+                            }
+                          else if (prev_b == 0xFF && b == 0xD8)
+                            {
+                              if (write_buf_len >= 2)
+                                {
+                                  write_buf_len -= 2;
+                                }
+                              flush_cam_write_buf_to_rb(3, write_buf, &write_buf_len, true);
+                              in_cam_log = false;
+                              /* Fall through to start Photo 1 below */
+                            }
+                          else
+                            {
+                              prev_b = b;
+                              continue;
+                            }
+                        }
+
+                      if (!in_cam_log && prev_b == 0xCA && b == 0xD8)
+                        {
+                          in_cam_log = true;
+                          cam_log_cad9 = 0;
+                          write_buf_len = 0;
+                          push_cam_chunk_to_rb(3, NULL, 0, 0, 1);
+                          write_buf[write_buf_len++] = 0xCA;
+                          write_buf[write_buf_len++] = 0xD8;
+                          prev_b = b;
+                          continue;
+                        }
+
                       /* Detect SOI: 0xFF followed by 0xD8 (MSN_BUS / camera_MSN2 never send
                        * a single-byte 0xEE NACK, so ignore non-SOI bytes before FFD8). */
                       if (prev_b == 0xFF && b == 0xD8)
@@ -2474,23 +2647,27 @@ static size_t camera_capture_via_lpuart1(void)
 #define FLASH_PART_HK2_ADDR        0x02000000U
 #define FLASH_PART_HK2_SIZE        (32U * 1024U * 1024U)
 #define FLASH_PART_ADCS_ADDR       0x04000000U
-#define FLASH_PART_ADCS_SIZE       (8U * 1024U * 1024U)
+#define FLASH_PART_ADCS_SIZE       (2U * 1024U * 1024U)
+#define FLASH_PART_ADCS_MTQ_ADDR   0x04200000U
+#define FLASH_PART_ADCS_MTQ_SIZE   (6U * 1024U * 1024U)
 #define FLASH_PART_CAM_RGB_ADDR    0x04800000U
-#define FLASH_PART_CAM_RGB_SIZE    (16U * 1024U * 1024U)
-#define FLASH_PART_CAM_NIR_ADDR    0x05800000U
-#define FLASH_PART_CAM_NIR_SIZE    (16U * 1024U * 1024U)
-#define FLASH_PART_EPDM_ADDR       0x06800000U
-#define FLASH_PART_EPDM_SIZE       (8U * 1024U * 1024U)
-#define FLASH_PART_DPM_ADDR        0x07000000U
-#define FLASH_PART_DPM_SIZE        (8U * 1024U * 1024U)
-#define FLASH_PART_RSV_ADDR        0x07800000U
-#define FLASH_PART_RSV_SIZE        (2U * 1024U * 1024U)
-#define FLASH_PART_FLAGS_ADDR      0x07A00000U
-#define FLASH_PART_FLAGS_SIZE      (2U * 1024U * 1024U)
-#define FLASH_PART_FSIZE_ADDR      0x07C00000U
-#define FLASH_PART_FSIZE_SIZE      (2U * 1024U * 1024U)
-#define FLASH_PART_SEEK_ADDR       0x07E00000U
+#define FLASH_PART_CAM_RGB_SIZE    (14U * 1024U * 1024U)
+#define FLASH_PART_CAM_NIR_ADDR    0x05600000U
+#define FLASH_PART_CAM_NIR_SIZE    (14U * 1024U * 1024U)
+#define FLASH_PART_CAM_LOG_ADDR    0x06400000U
+#define FLASH_PART_CAM_LOG_SIZE    (4U * 1024U * 1024U)
+#define FLASH_PART_SEEK_ADDR       0x06800000U
 #define FLASH_PART_SEEK_SIZE       (2U * 1024U * 1024U)
+#define FLASH_PART_EPDM_ADDR       0x06A00000U
+#define FLASH_PART_EPDM_SIZE       (8U * 1024U * 1024U)
+#define FLASH_PART_DPM_ADDR        0x07200000U
+#define FLASH_PART_DPM_SIZE        (8U * 1024U * 1024U)
+#define FLASH_PART_RSV_ADDR        0x07A00000U
+#define FLASH_PART_RSV_SIZE        (2U * 1024U * 1024U)
+#define FLASH_PART_FLAGS_ADDR      0x07C00000U
+#define FLASH_PART_FLAGS_SIZE      (2U * 1024U * 1024U)
+#define FLASH_PART_FSIZE_ADDR      0x07E00000U
+#define FLASH_PART_FSIZE_SIZE      (2U * 1024U * 1024U)
 
 struct flash_part_desc_s
 {
@@ -2504,17 +2681,19 @@ struct flash_part_desc_s
 
 static const struct flash_part_desc_s g_flash_parts[] =
 {
-  { "HK_1",        "/dev/hk1",       "/mnt/hk1",       "/mnt/hk1/telemetry.bin",  FLASH_PART_HK1_ADDR,     FLASH_PART_HK1_SIZE     },
-  { "HK_2",        "/dev/hk2",       "/mnt/hk2",       "/mnt/hk2/imu.bin",        FLASH_PART_HK2_ADDR,     FLASH_PART_HK2_SIZE     },
-  { "ADCS_MSN",    "/dev/adcs",      "/mnt/adcs",      "/mnt/adcs/adcs.bin",      FLASH_PART_ADCS_ADDR,    FLASH_PART_ADCS_SIZE    },
-  { "CAM_RGB_MSN", "/dev/cam_rgb",   "/mnt/cam_rgb",   "/mnt/cam_rgb/capture_01.raw", FLASH_PART_CAM_RGB_ADDR, FLASH_PART_CAM_RGB_SIZE },
-  { "CAM_NIR_MSN", "/dev/cam_nir",   "/mnt/cam_nir",   "/mnt/cam_nir/capture_02.raw", FLASH_PART_CAM_NIR_ADDR, FLASH_PART_CAM_NIR_SIZE },
-  { "EPDM_MSN",    "/dev/epdm",      "/mnt/epdm",      "/mnt/epdm/epdm.bin",      FLASH_PART_EPDM_ADDR,    FLASH_PART_EPDM_SIZE    },
-  { "DP_M_MSN",    "/dev/dpm",       "/mnt/dpm",       "/mnt/dpm/dpm.bin",        FLASH_PART_DPM_ADDR,     FLASH_PART_DPM_SIZE     },
-  { "RSV_Table",   "/dev/rsv_table", "/mnt/rsv_table", "/mnt/rsv_table/rsv.bin",  FLASH_PART_RSV_ADDR,     FLASH_PART_RSV_SIZE     },
-  { "Imp_Flags",   "/dev/imp_flags", "/mnt/imp_flags", "/mnt/imp_flags/flags.bin",FLASH_PART_FLAGS_ADDR,   FLASH_PART_FLAGS_SIZE   },
-  { "Part_Size",   "/dev/part_size", "/mnt/part_size", "/mnt/part_size/size.bin", FLASH_PART_FSIZE_ADDR,   FLASH_PART_FSIZE_SIZE   },
-  { "Seek_Ptr",    "/dev/seek_ptr",  "/mnt/seek_ptr",  "/mnt/seek_ptr/seek.bin",  FLASH_PART_SEEK_ADDR,    FLASH_PART_SEEK_SIZE    },
+  { "HK_1",        "/dev/hk1",       "/mnt/hk1",       "/mnt/hk1/telemetry.bin",      FLASH_PART_HK1_ADDR,      FLASH_PART_HK1_SIZE      },
+  { "HK_2",        "/dev/hk2",       "/mnt/hk2",       "/mnt/hk2/imu.bin",            FLASH_PART_HK2_ADDR,      FLASH_PART_HK2_SIZE      },
+  { "ADCS_MSN",    "/dev/adcs",      "/mnt/adcs",      "/mnt/adcs/adcs.bin",          FLASH_PART_ADCS_ADDR,     FLASH_PART_ADCS_SIZE     },
+  { "ADCS_MTQ",    "/dev/adcs_mtq",  "/mnt/adcs_mtq",  "/mnt/adcs_mtq/adcs_mtq.bin",  FLASH_PART_ADCS_MTQ_ADDR, FLASH_PART_ADCS_MTQ_SIZE },
+  { "CAM_RGB_MSN", "/dev/cam_rgb",   "/mnt/cam_rgb",   "/mnt/cam_rgb/capture_01.raw", FLASH_PART_CAM_RGB_ADDR,  FLASH_PART_CAM_RGB_SIZE  },
+  { "CAM_NIR_MSN", "/dev/cam_nir",   "/mnt/cam_nir",   "/mnt/cam_nir/capture_02.raw", FLASH_PART_CAM_NIR_ADDR,  FLASH_PART_CAM_NIR_SIZE  },
+  { "CAM_LOG",     "/dev/cam_log",   "/mnt/cam_log",   "/mnt/cam_log/cam_log.bin",    FLASH_PART_CAM_LOG_ADDR,  FLASH_PART_CAM_LOG_SIZE  },
+  { "Seek_Ptr",    "/dev/seek_ptr",  "/mnt/seek_ptr",  "/mnt/seek_ptr/seek.bin",      FLASH_PART_SEEK_ADDR,     FLASH_PART_SEEK_SIZE     },
+  { "EPDM_MSN",    "/dev/epdm",      "/mnt/epdm",      "/mnt/epdm/epdm.bin",          FLASH_PART_EPDM_ADDR,     FLASH_PART_EPDM_SIZE     },
+  { "DP_M_MSN",    "/dev/dpm",       "/mnt/dpm",       "/mnt/dpm/dpm.bin",            FLASH_PART_DPM_ADDR,      FLASH_PART_DPM_SIZE      },
+  { "RSV_Table",   "/dev/rsv_table", "/mnt/rsv_table", "/mnt/rsv_table/rsv.bin",      FLASH_PART_RSV_ADDR,      FLASH_PART_RSV_SIZE      },
+  { "Imp_Flags",   "/dev/imp_flags", "/mnt/imp_flags", "/mnt/imp_flags/flags.bin",    FLASH_PART_FLAGS_ADDR,    FLASH_PART_FLAGS_SIZE    },
+  { "Part_Size",   "/dev/part_size", "/mnt/part_size", "/mnt/part_size/size.bin",     FLASH_PART_FSIZE_ADDR,    FLASH_PART_FSIZE_SIZE    },
 };
 
 static int ensure_named_partition_mounted(const char *dev, const char *mnt)
@@ -2996,19 +3175,30 @@ static void obc_ant_run_burn_and_set_flag(void)
   ant_en_unreg_set(true);
   usleep(ANT_UNREG_SETTLE_US);
 
-  up = ant_uptime_sec();
-  printf("[T+%02lu:%02lu] [DEPLOY] Step 2: PA15 (BURNER)      -> ON\n",
-         (unsigned long)(up / 60UL), (unsigned long)(up % 60UL));
-  fflush(stdout);
+  for (uint32_t pulse = 1; pulse <= ANT_BURNER_PULSES; pulse++)
+    {
+      up = ant_uptime_sec();
+      printf("[T+%02lu:%02lu] [DEPLOY] Pulse %lu/%lu: PA15 (BURNER) -> ON (%lu sec)\n",
+             (unsigned long)(up / 60UL), (unsigned long)(up % 60UL),
+             (unsigned long)pulse, (unsigned long)ANT_BURNER_PULSES,
+             (unsigned long)ANT_BURNER_DURATION_SEC);
+      fflush(stdout);
 
-  ant_burner_set(true);
-  ant_wait_seconds(ANT_BURNER_DURATION_SEC, 1, "BURN", "PA8=ON PA15=ON");
+      ant_burner_set(true);
+      ant_wait_seconds(ANT_BURNER_DURATION_SEC, 1, "BURN", "PA8=ON PA15=ON");
 
-  ant_burner_set(false);
-  up = ant_uptime_sec();
-  printf("[T+%02lu:%02lu] [DEPLOY] Step 3: PA15 (BURNER)      -> OFF\n",
-         (unsigned long)(up / 60UL), (unsigned long)(up % 60UL));
-  fflush(stdout);
+      ant_burner_set(false);
+      up = ant_uptime_sec();
+      printf("[T+%02lu:%02lu] [DEPLOY] Pulse %lu/%lu: PA15 (BURNER) -> OFF\n",
+             (unsigned long)(up / 60UL), (unsigned long)(up % 60UL),
+             (unsigned long)pulse, (unsigned long)ANT_BURNER_PULSES);
+      fflush(stdout);
+
+      if (pulse < ANT_BURNER_PULSES)
+        {
+          ant_wait_seconds(ANT_BURNER_OFF_SEC, 1, "BURN_OFF", "PA8=ON PA15=OFF");
+        }
+    }
 
   usleep(100000);
   ant_en_unreg_set(false);
@@ -3245,7 +3435,7 @@ static int mission_push_rb_retry(storage_part_t part, uint8_t flags,
 
 static size_t mission_capture_via_lpuart1(storage_part_t part, bool use_5v_rail,
                                           const char *cmd4, const char *tag,
-                                          const char *out_path)
+                                          const char *out_path, uint32_t timeout_ms)
 {
   g_camera_capture_active = true;
   storage_reset_last_final_stats(part);
@@ -3363,9 +3553,10 @@ static size_t mission_capture_via_lpuart1(storage_part_t part, bool use_5v_rail,
   size_t eoi_stage_len = 0;
   bool footer_done = false;
 
-  printf("[OBC] %s Capture started (stop on FF D9 footer, ceiling 120s)...\n", tag);
+  printf("[OBC] %s Capture started (stop on FF D9 footer, ceiling %lus)...\n",
+         tag, (unsigned long)(timeout_ms / 1000U));
 
-  while (!footer_done && cam_elapsed_ms(&t_start) < 120000)
+  while (!footer_done && cam_elapsed_ms(&t_start) < (int32_t)timeout_ms)
     {
       if (WL55_LPUART1_ISR & 0x0FUL) WL55_LPUART1_ICR = 0x0FUL;
 
@@ -3554,16 +3745,36 @@ static size_t mission_capture_via_lpuart1(storage_part_t part, bool use_5v_rail,
   return flash_written;
 }
 
-static size_t epdm_capture_via_lpuart1(void)
+static size_t epdm_capture_via_lpuart1(uint8_t mcu_id)
 {
-  return mission_capture_via_lpuart1(STORAGE_PART_EPDM, false, "EPDM",
-                                         "EPDM", "/mnt/epdm/epdm.bin");
+  const char *cmd4 = "EPD1";
+  const char *tag  = "EPDM-1min";
+  uint32_t timeout_ms = 90000U;
+  if (mcu_id == 0x07U)
+    {
+      cmd4 = "EPD3";
+      tag  = "EPDM-3min";
+      timeout_ms = 210000U;
+    }
+  else if (mcu_id == 0x08U)
+    {
+      cmd4 = "EPD5";
+      tag  = "EPDM-5min";
+      timeout_ms = 330000U;
+    }
+  return mission_capture_via_lpuart1(STORAGE_PART_EPDM, false, cmd4,
+                                         tag, "/mnt/epdm/epdm.bin", timeout_ms);
 }
 
-static size_t adcs_capture_via_lpuart1(void)
+static size_t adcs_capture_via_lpuart1(bool mtq_mode)
 {
-  return mission_capture_via_lpuart1(STORAGE_PART_ADCS, true, "ADCS",
-                                         "ADCS", "/mnt/adcs/adcs.bin");
+  if (mtq_mode)
+    {
+      return mission_capture_via_lpuart1(STORAGE_PART_ADCS_MTQ, true, "ADC2",
+                                             "ADCS-MTQ", "/mnt/adcs_mtq/adcs_mtq.bin", 120000U);
+    }
+  return mission_capture_via_lpuart1(STORAGE_PART_ADCS, true, "ADC1",
+                                         "ADCS", "/mnt/adcs/adcs.bin", 120000U);
 }
 
 static const struct flash_part_desc_s *flash_part_find_by_addr(uint32_t addr, uint32_t *rel_offset)
@@ -4072,10 +4283,11 @@ static bool rsv_execute_mission_cmd(const uint8_t *cmd13, bool send_ipcc_ack)
           ipcc_m4_send(IPCC_CH_COMMAND);
         }
     }
-  else if (cmd13[1] == CMD_TYPE_EPDM)
+  else if (cmd13[1] == CMD_TYPE_EPDM || cmd13[1] == 0x07U || cmd13[1] == 0x08U)
     {
-      printf("[OBC_MAIN] Command: EPDM RUN MISSION (3.3V only, 1 min)\n");
-      size_t epdm_len = epdm_capture_via_lpuart1();
+      int mins = (cmd13[1] == 0x08U) ? 5 : (cmd13[1] == 0x07U) ? 3 : 1;
+      printf("[OBC_MAIN] Command: EPDM RUN MISSION (3.3V only, %d min)\n", mins);
+      size_t epdm_len = epdm_capture_via_lpuart1(cmd13[1]);
       ok = (epdm_len > 0);
       if (send_ipcc_ack)
         {
@@ -4083,10 +4295,12 @@ static bool rsv_execute_mission_cmd(const uint8_t *cmd13, bool send_ipcc_ack)
           ipcc_m4_send(IPCC_CH_COMMAND);
         }
     }
-  else if (cmd13[1] == CMD_TYPE_ADCS)
+  else if (cmd13[1] == CMD_TYPE_ADCS || cmd13[1] == 0x06U)
     {
-      printf("[OBC_MAIN] Command: ADCS RUN MISSION (5V+3.3V+PC13, 1 min @ 1 Hz)\n");
-      size_t adcs_len = adcs_capture_via_lpuart1();
+      bool mtq_mode = (cmd13[1] == 0x06U);
+      printf("[OBC_MAIN] Command: ADCS RUN %s (5V+3.3V+PC13, 1 min @ 1 Hz)\n",
+             mtq_mode ? "MODE 2 (EKF B-dot + 2 MTQ)" : "MODE 1 (Gyro+Mag only)");
+      size_t adcs_len = adcs_capture_via_lpuart1(mtq_mode);
       ok = (adcs_len > 0);
       if (send_ipcc_ack)
         {
@@ -4228,11 +4442,13 @@ static const struct flash_part_desc_s *find_fm1_erase_partition(uint8_t d_byte, 
     {
       switch (f_byte)
         {
-          case 0xF5U: dev = "/dev/cam_nir";   break; /* CAM-NIR */
-          case 0xF6U: dev = "/dev/cam_rgb";   break; /* CAM-RGB */
-          case 0xF7U: dev = "/dev/epdm";      break; /* EPDM */
-          case 0xF8U: dev = "/dev/adcs";      break; /* ADCS */
-          case 0xFBU: dev = "/dev/dpm";       break; /* DP-M */
+          case 0xF1U: dev = "/dev/cam_log";  break; /* CAM-LOG */
+          case 0xF5U: dev = "/dev/cam_nir";  break; /* CAM-NIR */
+          case 0xF6U: dev = "/dev/cam_rgb";  break; /* CAM-RGB */
+          case 0xF7U: dev = "/dev/epdm";     break; /* EPDM */
+          case 0xF8U: dev = "/dev/adcs";     break; /* ADCS */
+          case 0xF9U: dev = "/dev/adcs_mtq"; break; /* ADCS-MTQ */
+          case 0xFBU: dev = "/dev/dpm";      break; /* DP-M */
           default: break;
         }
     }
@@ -5254,6 +5470,35 @@ static void process_ground_commands(void)
                                  ((uint32_t)rx_cmd.cmd[11] <<  8) |
                                   (uint32_t)rx_cmd.cmd[12];
 
+        bool is_ping_cmd = (rx_cmd.cmd[1] == CMD_TYPE_HK &&
+                            rx_cmd.cmd[2] == 0x1D &&
+                            rx_cmd.cmd[4] == 0xF5);
+        uint32_t cur_pwr_mode = sat_get_power_mode();
+
+        if (cur_pwr_mode == SAT_POWER_MODE_CRITICAL)
+          {
+            printf("[OBC_MAIN] [CRITICAL MODE <3.48V] Rejecting command (NACK)\n");
+            SHARED_FLASH_REQ->seq = 0;
+            ipcc_m4_send(IPCC_CH_COMMAND);
+            return;
+          }
+        if (cur_pwr_mode == SAT_POWER_MODE_SAFE && !is_ping_cmd)
+          {
+            printf("[OBC_MAIN] [SAFE MODE 3.48-3.66V] Only CW/Ping allowed -> NACK\n");
+            SHARED_FLASH_REQ->seq = 0;
+            ipcc_m4_send(IPCC_CH_COMMAND);
+            return;
+          }
+
+        if ((g_sat_flags.status_flags & SAT_STATUS_ANT_DEPLOYED) == 0UL &&
+            !(rx_cmd.cmd[1] == CMD_TYPE_HK && rx_cmd.cmd[2] == 0xDE &&
+              rx_cmd.cmd[3] == 0xEF &&
+              (rx_cmd.cmd[4] == 0xAA || rx_cmd.cmd[4] == 0xAB)))
+          {
+            printf("[OBC_MAIN] [ANT] Valid ground command received -> marking ANT_FLAG=1\n");
+            obc_ant_set_flag_both(true);
+          }
+
         bool is_cam_nir_down = (rx_cmd.cmd[1] == CMD_TYPE_HK &&
                                 rx_cmd.cmd[2] == 0x1D &&
                                 rx_cmd.cmd[3] == 0xD2 &&
@@ -5387,12 +5632,17 @@ static void process_ground_commands(void)
           }
         else if (rx_cmd.cmd[1] == CMD_TYPE_HK && rx_cmd.cmd[2] == 0x1D &&
                  ((rx_cmd.cmd[3] == 0xD1 && (rx_cmd.cmd[4] == 0xF4 || rx_cmd.cmd[4] == 0xF8)) ||
-                  (rx_cmd.cmd[3] == 0xD2 && (rx_cmd.cmd[4] == 0xF7 || rx_cmd.cmd[4] == 0xF8))))
+                  (rx_cmd.cmd[3] == 0xD2 && (rx_cmd.cmd[4] == 0xF1 || rx_cmd.cmd[4] == 0xF7 ||
+                                             rx_cmd.cmd[4] == 0xF8 || rx_cmd.cmd[4] == 0xFC))))
           {
             uint32_t addr = cmd_addr;
             if (rx_cmd.cmd[3] == 0xD1 && rx_cmd.cmd[4] == 0xF4)
               {
                 addr = resolve_partition_addr(cmd_addr, FLASH_PART_RSV_ADDR, FLASH_PART_RSV_SIZE);
+              }
+            else if (rx_cmd.cmd[3] == 0xD2 && rx_cmd.cmd[4] == 0xF1)
+              {
+                addr = resolve_partition_addr(cmd_addr, FLASH_PART_CAM_LOG_ADDR, FLASH_PART_CAM_LOG_SIZE);
               }
             else if (rx_cmd.cmd[3] == 0xD2 && rx_cmd.cmd[4] == 0xF7)
               {
@@ -5401,6 +5651,10 @@ static void process_ground_commands(void)
             else if (rx_cmd.cmd[3] == 0xD2 && rx_cmd.cmd[4] == 0xF8)
               {
                 addr = resolve_partition_addr(cmd_addr, FLASH_PART_ADCS_ADDR, FLASH_PART_ADCS_SIZE);
+              }
+            else if (rx_cmd.cmd[3] == 0xD2 && rx_cmd.cmd[4] == 0xFC)
+              {
+                addr = resolve_partition_addr(cmd_addr, FLASH_PART_ADCS_MTQ_ADDR, FLASH_PART_ADCS_MTQ_SIZE);
               }
 
             uint32_t rel = 0;
@@ -5492,7 +5746,14 @@ static void process_ground_commands(void)
                  rx_cmd.cmd[2] == 0x1E)
           {
             bool erase_ok = false;
-            if (rx_cmd.cmd[3] == 0xD1 || rx_cmd.cmd[3] == 0xD2)
+            storage_set_hold_mount(false);
+            storage_rb_flush();
+            if (rx_cmd.cmd[3] == 0xD2 && rx_cmd.cmd[4] == 0xFC)
+              {
+                erase_all_flash_partitions(0xAA);
+                erase_ok = true;
+              }
+            else if (rx_cmd.cmd[3] == 0xD1 || rx_cmd.cmd[3] == 0xD2)
               {
                 const struct flash_part_desc_s *epart =
                   find_fm1_erase_partition(rx_cmd.cmd[3], rx_cmd.cmd[4]);
@@ -5502,7 +5763,18 @@ static void process_ground_commands(void)
               {
                 erase_ok = forward_fm2_erase_to_msn_bus(rx_cmd.cmd);
               }
+            storage_rb_flush();
             SHARED_FLASH_REQ->seq = erase_ok ? 1 : 0;
+            ipcc_m4_send(IPCC_CH_COMMAND);
+          }
+        else if (rx_cmd.cmd[1] == CMD_TYPE_HK &&
+                 rx_cmd.cmd[2] == 0xFF &&
+                 (rx_cmd.cmd[3] == 0xDE || rx_cmd.cmd[3] == 0xED) &&
+                 rx_cmd.cmd[4] == 0xCF)
+          {
+            bool ks_en = (rx_cmd.cmd[3] == 0xDE);
+            bool ks_ok = obc_kill_switch_control(ks_en);
+            SHARED_FLASH_REQ->seq = ks_ok ? 1 : 0;
             ipcc_m4_send(IPCC_CH_COMMAND);
           }
         else if (rx_cmd.cmd[1] == CMD_TYPE_HK &&
@@ -5565,7 +5837,7 @@ static void process_ground_commands(void)
             SHARED_FLASH_REQ->seq = dpm_ok ? 1 : 0;
             ipcc_m4_send(IPCC_CH_COMMAND);
           }
-        else if (rx_cmd.cmd[1] == CMD_TYPE_EPDM &&
+        else if ((rx_cmd.cmd[1] == CMD_TYPE_EPDM || rx_cmd.cmd[1] == 0x07U || rx_cmd.cmd[1] == 0x08U) &&
                  ((rx_cmd.cmd[2] == 0xCC && rx_cmd.cmd[3] == 0x5E && rx_cmd.cmd[4] == 0xBD) ||
                   (rx_cmd.cmd[2] == 0xEC && rx_cmd.cmd[3] == 0xCF && rx_cmd.cmd[4] == 0xCF)))
           {
@@ -5581,7 +5853,7 @@ static void process_ground_commands(void)
                 rsv_execute_mission_cmd(rx_cmd.cmd, true);
               }
           }
-        else if (rx_cmd.cmd[1] == CMD_TYPE_ADCS &&
+        else if ((rx_cmd.cmd[1] == CMD_TYPE_ADCS || rx_cmd.cmd[1] == 0x06U) &&
                  ((rx_cmd.cmd[2] == 0xCC && rx_cmd.cmd[3] == 0x5E && rx_cmd.cmd[4] == 0xBD) ||
                   (rx_cmd.cmd[2] == 0xA0 && rx_cmd.cmd[3] == 0x53 && rx_cmd.cmd[4] == 0xCF)))
           {

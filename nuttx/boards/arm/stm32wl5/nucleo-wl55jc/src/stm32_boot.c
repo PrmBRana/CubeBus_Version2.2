@@ -167,15 +167,17 @@ static int stm32wl5_mt25q_initialize(void)
   {
     { "/dev/hk1",       "HK_1 (ADC1 & ADC2)",    0x00000000U, 32U * 1024U * 1024U },
     { "/dev/hk2",       "HK_2 (Mag & Gyro)",     0x02000000U, 32U * 1024U * 1024U },
-    { "/dev/adcs",      "ADCS MSN",              0x04000000U,  8U * 1024U * 1024U },
-    { "/dev/cam_rgb",   "CAM RGB MSN",           0x04800000U, 16U * 1024U * 1024U },
-    { "/dev/cam_nir",   "CAM NIR MSN",           0x05800000U, 16U * 1024U * 1024U },
-    { "/dev/epdm",      "EPDM MSN",              0x06800000U,  8U * 1024U * 1024U },
-    { "/dev/dpm",       "DP-M MSN",              0x07000000U,  8U * 1024U * 1024U },
-    { "/dev/rsv_table", "RSV_Table",             0x07800000U,  2U * 1024U * 1024U },
-    { "/dev/imp_flags", "Important Flags",       0x07A00000U,  2U * 1024U * 1024U },
-    { "/dev/part_size", "All Partition File Size", 0x07C00000U, 2U * 1024U * 1024U },
-    { "/dev/seek_ptr",  "Seek_Pointer",          0x07E00000U,  2U * 1024U * 1024U },
+    { "/dev/adcs",      "ADCS (Sensor only)",    0x04000000U,  2U * 1024U * 1024U },
+    { "/dev/adcs_mtq",  "ADCS (Sensor+MTQ)",     0x04200000U,  6U * 1024U * 1024U },
+    { "/dev/cam_rgb",   "CAM RGB MSN",           0x04800000U, 14U * 1024U * 1024U },
+    { "/dev/cam_nir",   "CAM NIR MSN",           0x05600000U, 14U * 1024U * 1024U },
+    { "/dev/cam_log",   "CAM_RGB_NIR_LOGS",      0x06400000U,  4U * 1024U * 1024U },
+    { "/dev/seek_ptr",  "Seek Pointer",          0x06800000U,  2U * 1024U * 1024U },
+    { "/dev/epdm",      "EPDM MSN",              0x06A00000U,  8U * 1024U * 1024U },
+    { "/dev/dpm",       "DP-M MSN",              0x07200000U,  8U * 1024U * 1024U },
+    { "/dev/rsv_table", "RSV_Table",             0x07A00000U,  2U * 1024U * 1024U },
+    { "/dev/imp_flags", "Important Flags",       0x07C00000U,  2U * 1024U * 1024U },
+    { "/dev/part_size", "All Partition File Size", 0x07E00000U, 2U * 1024U * 1024U },
   };
 
   printf("MT25Q Flash Partitions (Total 128 MB):\n");

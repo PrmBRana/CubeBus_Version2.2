@@ -43,6 +43,10 @@ namespace OpenBirdsOperation
         {
             System.ComponentModel.ComponentResourceManager resources = new System.ComponentModel.ComponentResourceManager(typeof(inputDialogHK));
             this.rTBox_hk_raw_data = new System.Windows.Forms.RichTextBox();
+            this.label_hk1_decode = new System.Windows.Forms.Label();
+            this.rTBox_hk1_decoded = new System.Windows.Forms.RichTextBox();
+            this.label_hk2_decode = new System.Windows.Forms.Label();
+            this.rTBox_hk2_decoded = new System.Windows.Forms.RichTextBox();
             this.button_hk_parser_ok = new System.Windows.Forms.Button();
             this.button_hk_cancel = new System.Windows.Forms.Button();
             this.button_ver_hk = new System.Windows.Forms.Button();
@@ -53,18 +57,62 @@ namespace OpenBirdsOperation
             // 
             // rTBox_hk_raw_data
             // 
-            this.rTBox_hk_raw_data.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
-            | System.Windows.Forms.AnchorStyles.Left) 
+            this.rTBox_hk_raw_data.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
             this.rTBox_hk_raw_data.Cursor = System.Windows.Forms.Cursors.IBeam;
-            this.rTBox_hk_raw_data.Font = new System.Drawing.Font("MS Gothic", 12F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.rTBox_hk_raw_data.Font = new System.Drawing.Font("MS Gothic", 10.5F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.rTBox_hk_raw_data.Location = new System.Drawing.Point(18, 17);
             this.rTBox_hk_raw_data.Margin = new System.Windows.Forms.Padding(4, 3, 4, 3);
             this.rTBox_hk_raw_data.Name = "rTBox_hk_raw_data";
-            this.rTBox_hk_raw_data.Size = new System.Drawing.Size(882, 329);
+            this.rTBox_hk_raw_data.Size = new System.Drawing.Size(882, 200);
             this.rTBox_hk_raw_data.TabIndex = 0;
             this.rTBox_hk_raw_data.Text = "";
             this.rTBox_hk_raw_data.TextChanged += new System.EventHandler(this.rTBox_hk_raw_data_TextChanged);
+            // 
+            // label_hk1_decode
+            // 
+            this.label_hk1_decode.AutoSize = true;
+            this.label_hk1_decode.Font = new System.Drawing.Font("MS UI Gothic", 10F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.label_hk1_decode.Location = new System.Drawing.Point(18, 224);
+            this.label_hk1_decode.Name = "label_hk1_decode";
+            this.label_hk1_decode.Size = new System.Drawing.Size(340, 14);
+            this.label_hk1_decode.Text = "HK1 Decode (Voltages / Temps / Currents / Flags)";
+            // 
+            // rTBox_hk1_decoded
+            // 
+            this.rTBox_hk1_decoded.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
+            | System.Windows.Forms.AnchorStyles.Left)));
+            this.rTBox_hk1_decoded.BackColor = System.Drawing.Color.FromArgb(248, 250, 252);
+            this.rTBox_hk1_decoded.Font = new System.Drawing.Font("Consolas", 9.5F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.rTBox_hk1_decoded.Location = new System.Drawing.Point(18, 245);
+            this.rTBox_hk1_decoded.Name = "rTBox_hk1_decoded";
+            this.rTBox_hk1_decoded.ReadOnly = true;
+            this.rTBox_hk1_decoded.Size = new System.Drawing.Size(435, 355);
+            this.rTBox_hk1_decoded.TabIndex = 7;
+            this.rTBox_hk1_decoded.Text = "";
+            // 
+            // label_hk2_decode
+            // 
+            this.label_hk2_decode.AutoSize = true;
+            this.label_hk2_decode.Font = new System.Drawing.Font("MS UI Gothic", 10F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.label_hk2_decode.Location = new System.Drawing.Point(465, 224);
+            this.label_hk2_decode.Name = "label_hk2_decode";
+            this.label_hk2_decode.Size = new System.Drawing.Size(220, 14);
+            this.label_hk2_decode.Text = "HK2 Decode (Gyro / Mag / IMU)";
+            // 
+            // rTBox_hk2_decoded
+            // 
+            this.rTBox_hk2_decoded.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
+            | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
+            this.rTBox_hk2_decoded.BackColor = System.Drawing.Color.FromArgb(248, 250, 252);
+            this.rTBox_hk2_decoded.Font = new System.Drawing.Font("Consolas", 9.5F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.rTBox_hk2_decoded.Location = new System.Drawing.Point(465, 245);
+            this.rTBox_hk2_decoded.Name = "rTBox_hk2_decoded";
+            this.rTBox_hk2_decoded.ReadOnly = true;
+            this.rTBox_hk2_decoded.Size = new System.Drawing.Size(435, 355);
+            this.rTBox_hk2_decoded.TabIndex = 8;
+            this.rTBox_hk2_decoded.Text = "";
             // 
             // button_ver_hk
             // 
@@ -154,8 +202,12 @@ namespace OpenBirdsOperation
             // 
             this.AutoScaleDimensions = new System.Drawing.SizeF(12F, 25F);
             this.AutoScaleMode = System.Windows.Forms.AutoScaleMode.Font;
-            this.ClientSize = new System.Drawing.Size(1070, 366);
+            this.ClientSize = new System.Drawing.Size(1070, 620);
             this.ControlBox = false;
+            this.Controls.Add(this.rTBox_hk2_decoded);
+            this.Controls.Add(this.label_hk2_decode);
+            this.Controls.Add(this.rTBox_hk1_decoded);
+            this.Controls.Add(this.label_hk1_decode);
             this.Controls.Add(this.button_req_hk5);
             this.Controls.Add(this.button_req_hk1);
             this.Controls.Add(this.button_open);
@@ -178,6 +230,10 @@ namespace OpenBirdsOperation
         #endregion
 
         private RichTextBox rTBox_hk_raw_data;
+        private Label label_hk1_decode;
+        private RichTextBox rTBox_hk1_decoded;
+        private Label label_hk2_decode;
+        private RichTextBox rTBox_hk2_decoded;
         private Button button_hk_parser_ok;
         private Button button_hk_cancel;
         private Button button_ver_hk;

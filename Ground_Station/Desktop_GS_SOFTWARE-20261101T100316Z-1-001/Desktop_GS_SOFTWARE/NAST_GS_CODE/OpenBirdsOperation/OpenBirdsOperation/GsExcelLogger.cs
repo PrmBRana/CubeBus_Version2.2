@@ -291,13 +291,13 @@ namespace OpenBirdsOperation
             lock (_sync)
             {
                 _activeFlashSource = isFm2 ? "FM-2" : "FM-1";
-                if (startAddr >= 0x04800000u && startAddr < 0x05800000u)
+                if (startAddr >= 0x04800000u && startAddr < 0x05600000u)
                 {
                     _activeCameraPartitionBase = 0x04800000UL;
                 }
-                else if (startAddr >= 0x05800000u && startAddr < 0x06800000u)
+                else if (startAddr >= 0x05600000u && startAddr < 0x06400000u)
                 {
-                    _activeCameraPartitionBase = 0x05800000UL;
+                    _activeCameraPartitionBase = 0x05600000UL;
                 }
             }
         }
@@ -311,26 +311,28 @@ namespace OpenBirdsOperation
         {
             if (addr < 0x02000000UL) { partName = "HK_1"; return 0x00000000UL; }
             if (addr < 0x04000000UL) { partName = "HK_2"; return 0x02000000UL; }
-            if (addr < 0x04800000UL) { partName = "ADCS"; return 0x04000000UL; }
-            if (addr < 0x05800000UL) { partName = "CAM_RGB"; return 0x04800000UL; }
-            if (addr < 0x06800000UL) { partName = "CAM_NIR"; return 0x05800000UL; }
-            if (addr < 0x07000000UL) { partName = "EPDM"; return 0x06800000UL; }
-            if (addr < 0x07800000UL) { partName = "DP_M"; return 0x07000000UL; }
-            if (addr < 0x07A00000UL) { partName = "RSV"; return 0x07800000UL; }
-            if (addr < 0x07C00000UL) { partName = "Flags"; return 0x07A00000UL; }
-            if (addr < 0x07E00000UL) { partName = "Size"; return 0x07C00000UL; }
-            if (addr < 0x08000000UL) { partName = "Seek"; return 0x07E00000UL; }
+            if (addr < 0x04200000UL) { partName = "ADCS"; return 0x04000000UL; }
+            if (addr < 0x04800000UL) { partName = "ADCS_MTQ"; return 0x04200000UL; }
+            if (addr < 0x05600000UL) { partName = "CAM_RGB"; return 0x04800000UL; }
+            if (addr < 0x06400000UL) { partName = "CAM_NIR"; return 0x05600000UL; }
+            if (addr < 0x06800000UL) { partName = "CAM_LOG"; return 0x06400000UL; }
+            if (addr < 0x06A00000UL) { partName = "Seek"; return 0x06800000UL; }
+            if (addr < 0x07200000UL) { partName = "EPDM"; return 0x06A00000UL; }
+            if (addr < 0x07A00000UL) { partName = "DP_M"; return 0x07200000UL; }
+            if (addr < 0x07C00000UL) { partName = "RSV"; return 0x07A00000UL; }
+            if (addr < 0x07E00000UL) { partName = "Flags"; return 0x07C00000UL; }
+            if (addr < 0x08000000UL) { partName = "Size"; return 0x07E00000UL; }
             partName = "FLASH";
             return 0x00000000UL;
         }
 
         public static ulong ResolveCameraFlashAddress(uint offset, ulong cameraPartitionBase)
         {
-            if (offset >= 0x04800000u && offset < 0x06800000u)
+            if (offset >= 0x04800000u && offset < 0x06400000u)
             {
                 return offset;
             }
-            ulong partBase = (cameraPartitionBase == 0x05800000UL) ? 0x05800000UL : 0x04800000UL;
+            ulong partBase = (cameraPartitionBase == 0x05600000UL) ? 0x05600000UL : 0x04800000UL;
             return partBase + offset;
         }
 
@@ -2741,10 +2743,12 @@ namespace OpenBirdsOperation
 
         private static string DetermineFlashMission(ulong addr, byte[] data)
         {
-            if (addr >= 0x06800000UL && addr < 0x07000000UL) return "EPDM";
-            if (addr >= 0x04000000UL && addr < 0x04800000UL) return "ADCS";
-            if (addr >= 0x04800000UL && addr < 0x05800000UL) return "CAM_RGB";
-            if (addr >= 0x05800000UL && addr < 0x06800000UL) return "CAM_NIR";
+            if (addr >= 0x06A00000UL && addr < 0x07200000UL) return "EPDM";
+            if (addr >= 0x04200000UL && addr < 0x04800000UL) return "ADCS";
+            if (addr >= 0x04000000UL && addr < 0x04200000UL) return "ADCS";
+            if (addr >= 0x04800000UL && addr < 0x05600000UL) return "CAM_RGB";
+            if (addr >= 0x05600000UL && addr < 0x06400000UL) return "CAM_NIR";
+            if (addr >= 0x06400000UL && addr < 0x06800000UL) return "CAM_LOG";
             if (addr >= 0x02000000UL && addr < 0x04000000UL) return "HK_2";
             if (addr > 0 && addr < 0x02000000UL) return "HK_1";
 

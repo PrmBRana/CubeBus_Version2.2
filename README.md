@@ -659,3 +659,4 @@ STM32_Programmer_CLI -c port=SWD -w nuttx.bin 0x08000000 -v -rst
 - While `ANT_FLAG == 0`, each boot waits 30 minutes (`ANT_DEPLOY_WAIT_SEC`), fires `PA8` (`EN_UNREG`) + `PA15` (`BURNER`) for 10 seconds, and increments `ant_deploy_count`.
 - `SAT_STATUS_ANT_DEPLOYED` (`ANT_FLAG = 1`) is **only set once `ant_deploy_count >= 3`** (after 3 daily 24-hour reset cycles).
 # ADCS_MSN_BUS_Reservation_Table_Antenna
+# Slippers2Sat_Version2_OBC_COM_EPDM_ADCS_CAM

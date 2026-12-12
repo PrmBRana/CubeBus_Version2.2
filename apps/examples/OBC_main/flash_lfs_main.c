@@ -39,14 +39,16 @@ static const struct lfs_part_info_s g_lfs_parts[] =
   { "hk1",       "/dev/hk1",       "/mnt/hk1"       },
   { "hk2",       "/dev/hk2",       "/mnt/hk2"       },
   { "adcs",      "/dev/adcs",      "/mnt/adcs"      },
+  { "adcs_mtq",  "/dev/adcs_mtq",  "/mnt/adcs_mtq"  },
   { "cam_rgb",   "/dev/cam_rgb",   "/mnt/cam_rgb"   },
   { "cam_nir",   "/dev/cam_nir",   "/mnt/cam_nir"   },
+  { "cam_log",   "/dev/cam_log",   "/mnt/cam_log"   },
+  { "seek_ptr",  "/dev/seek_ptr",  "/mnt/seek_ptr"  },
   { "epdm",      "/dev/epdm",      "/mnt/epdm"      },
   { "dpm",       "/dev/dpm",       "/mnt/dpm"       },
   { "rsv_table", "/dev/rsv_table", "/mnt/rsv_table" },
   { "imp_flags", "/dev/imp_flags", "/mnt/imp_flags" },
   { "part_size", "/dev/part_size", "/mnt/part_size" },
-  { "seek_ptr",  "/dev/seek_ptr",  "/mnt/seek_ptr"  },
 };
 
 #define NUM_LFS_PARTS (sizeof(g_lfs_parts) / sizeof(g_lfs_parts[0]))

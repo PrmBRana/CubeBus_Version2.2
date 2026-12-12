@@ -145,6 +145,7 @@ namespace OpenBirdsOperation
             try
             {
                 var pkts = ParseHKPackets(rTBox_hk_raw_data.Text);
+                UpdateLiveHkDecodedBoxes(pkts);
                 if (pkts.Count > 0)
                 {
                     var latest = pkts[pkts.Count - 1];
@@ -161,6 +162,53 @@ namespace OpenBirdsOperation
                 }
             }
             catch { }
+        }
+
+        private void UpdateLiveHkDecodedBoxes(List<HKDecodedPacket> pkts)
+        {
+            if (rTBox_hk1_decoded == null || rTBox_hk2_decoded == null) return;
+
+            var sb1 = new StringBuilder();
+            var sb2 = new StringBuilder();
+            int hk1Idx = 0;
+            int hk2Idx = 0;
+
+            foreach (var p in pkts)
+            {
+                if (!p.IsHk2ImuOnly)
+                {
+                    hk1Idx++;
+                    sb1.AppendLine($"[HK1 #{hk1Idx} | Seq={p.Seq} | t={p.TimestampMs}ms | {(p.IsAllValid ? "VALID" : "WARN")}]");
+                    sb1.AppendLine($"  V: Bat={p.BatV:F2}V  Sol={p.SolV:F2}V  Bus={p.BusV:F2}V  SP1={p.SP1V:F2} SP2={p.SP2V:F2} SP3={p.SP3V:F2} SP4={p.SP4V:F2} SP5={p.SP5V:F2}");
+                    sb1.AppendLine($"  T: Ant={p.AntT:F1}C  Bat={p.BatT:F1}C  BPB={p.BPBT:F1}C");
+                    sb1.AppendLine($"  I: Unreg={p.UnregI:F2}A  3V3={p.I3V3:F2}A  5V={p.I5V:F2}A  Bat={p.BatI:F2}A  Bus={p.BusI:F2}A");
+                    sb1.AppendLine($"  SP_I: {p.SP1I:F2}, {p.SP2I:F2}, {p.SP3I:F2}, {p.SP4I:F2}, {p.SP5I:F2} A | F1={p.Flag1} F2={p.Flag2}");
+                    sb1.AppendLine($"  IMU: G=({p.GyroXDps:F2},{p.GyroYDps:F2},{p.GyroZDps:F2})dps  M=({p.MagXUt:F1},{p.MagYUt:F1},{p.MagZUt:F1})uT");
+                }
+                else
+                {
+                    hk2Idx++;
+                    sb2.AppendLine($"[HK2 #{hk2Idx} | Seq={p.Seq} | t={p.TimestampMs}ms | {(p.IsAllValid ? "VALID" : "WARN")}]");
+                    sb2.AppendLine($"  Gyro (dps): X={p.GyroXDps:F2}  Y={p.GyroYDps:F2}  Z={p.GyroZDps:F2}");
+                    sb2.AppendLine($"  Mag  (uT) : X={p.MagXUt:F1}  Y={p.MagYUt:F1}  Z={p.MagZUt:F1}  |B|={p.MagBUt:F1}");
+                }
+            }
+
+            string t1 = sb1.ToString();
+            if (rTBox_hk1_decoded.Text != t1)
+            {
+                rTBox_hk1_decoded.Text = t1;
+                rTBox_hk1_decoded.SelectionStart = rTBox_hk1_decoded.Text.Length;
+                rTBox_hk1_decoded.ScrollToCaret();
+            }
+
+            string t2 = sb2.ToString();
+            if (rTBox_hk2_decoded.Text != t2)
+            {
+                rTBox_hk2_decoded.Text = t2;
+                rTBox_hk2_decoded.SelectionStart = rTBox_hk2_decoded.Text.Length;
+                rTBox_hk2_decoded.ScrollToCaret();
+            }
         }
 
         private void button_req_hk1_Click(object sender, EventArgs e)
@@ -199,11 +247,14 @@ namespace OpenBirdsOperation
             {
                 button_ver_hk.Enabled = false;
                 button_hk_parser_ok.Enabled = false;
+                if (rTBox_hk1_decoded != null) rTBox_hk1_decoded.Clear();
+                if (rTBox_hk2_decoded != null) rTBox_hk2_decoded.Clear();
             }
             else
             {
                 button_ver_hk.Enabled = true;
                 button_hk_parser_ok.Enabled = true;
+                UpdateHkTitleSummary();
             }
         }
 
@@ -452,9 +503,9 @@ namespace OpenBirdsOperation
                 pkt.SP3V = adc1[5] / 100.0;
                 pkt.SP1V = adc1[6] / 100.0;
                 pkt.SP2V = adc1[7] / 100.0;
-                pkt.AntT = adc1[8] / 10.0;
-                pkt.BatT = adc1[9] / 10.0;
-                pkt.BPBT = adc1[10] / 10.0;
+                pkt.AntT = adc1[8] / 100.0;
+                pkt.BatT = adc1[9] / 100.0;
+                pkt.BPBT = adc1[10] / 100.0;
 
                 // ADC2 (12 x int16 little-endian, bytes 34..57)
                 short[] adc2 = new short[12];

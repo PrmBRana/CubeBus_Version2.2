@@ -56,7 +56,7 @@
 /* Safe SPI clock cap (2 MHz) and CS-high / MUX settling delay (5 us) for
  * accurate 12-bit sampling on shared SPI2 with 1.1k/931R voltage dividers. */
 #define ADS7953_SAFE_MAX_FREQ     2000000
-#define ADS7953_SETTLE_US         5
+#define ADS7953_SETTLE_US         20
 
 /* Device uses SPI Mode 0: CPOL = 0, CPHA = 0 */
 

@@ -175,15 +175,17 @@ static const struct msn_flash_part_s g_msn_flash_parts[] =
 {
   { "HK_1",      "/dev/hk1",       "/mnt/hk1",       "/mnt/hk1/telemetry.bin",      0x00000000u, 32u * 1024u * 1024u },
   { "HK_2",      "/dev/hk2",       "/mnt/hk2",       "/mnt/hk2/imu.bin",            0x02000000u, 32u * 1024u * 1024u },
-  { "ADCS_MSN",  "/dev/adcs",      "/mnt/adcs",      "/mnt/adcs/adcs.bin",          0x04000000u,  8u * 1024u * 1024u },
-  { "CAM_RGB",   "/dev/cam_rgb",   "/mnt/cam_rgb",   "/mnt/cam_rgb/capture_01.raw", 0x04800000u, 16u * 1024u * 1024u },
-  { "CAM_NIR",   "/dev/cam_nir",   "/mnt/cam_nir",   "/mnt/cam_nir/capture_02.raw", 0x05800000u, 16u * 1024u * 1024u },
-  { "EPDM_MSN",  "/dev/epdm",      "/mnt/epdm",      "/mnt/epdm/epdm.bin",          0x06800000u,  8u * 1024u * 1024u },
-  { "DP_M_MSN",  "/dev/dpm",       "/mnt/dpm",       "/mnt/dpm/dpm.bin",            0x07000000u,  8u * 1024u * 1024u },
-  { "RSV_Table", "/dev/rsv_table", "/mnt/rsv_table", "/mnt/rsv_table/rsv.bin",      0x07800000u,  2u * 1024u * 1024u },
-  { "Imp_Flags", "/dev/imp_flags", "/mnt/imp_flags", "/mnt/imp_flags/flags.bin",    0x07A00000u,  2u * 1024u * 1024u },
-  { "Part_Size", "/dev/part_size", "/mnt/part_size", "/mnt/part_size/size.bin",     0x07C00000u,  2u * 1024u * 1024u },
-  { "Seek_Ptr",  "/dev/seek_ptr",  "/mnt/seek_ptr",  "/mnt/seek_ptr/seek.bin",      0x07E00000u,  2u * 1024u * 1024u },
+  { "ADCS_MSN",  "/dev/adcs",      "/mnt/adcs",      "/mnt/adcs/adcs.bin",          0x04000000u,  2u * 1024u * 1024u },
+  { "ADCS_MTQ",  "/dev/adcs_mtq",  "/mnt/adcs_mtq",  "/mnt/adcs_mtq/adcs_mtq.bin",  0x04200000u,  6u * 1024u * 1024u },
+  { "CAM_RGB",   "/dev/cam_rgb",   "/mnt/cam_rgb",   "/mnt/cam_rgb/capture_01.raw", 0x04800000u, 14u * 1024u * 1024u },
+  { "CAM_NIR",   "/dev/cam_nir",   "/mnt/cam_nir",   "/mnt/cam_nir/capture_02.raw", 0x05600000u, 14u * 1024u * 1024u },
+  { "CAM_LOG",   "/dev/cam_log",   "/mnt/cam_log",   "/mnt/cam_log/cam_log.bin",    0x06400000u,  4u * 1024u * 1024u },
+  { "Seek_Ptr",  "/dev/seek_ptr",  "/mnt/seek_ptr",  "/mnt/seek_ptr/seek.bin",      0x06800000u,  2u * 1024u * 1024u },
+  { "EPDM_MSN",  "/dev/epdm",      "/mnt/epdm",      "/mnt/epdm/epdm.bin",          0x06A00000u,  8u * 1024u * 1024u },
+  { "DP_M_MSN",  "/dev/dpm",       "/mnt/dpm",       "/mnt/dpm/dpm.bin",            0x07200000u,  8u * 1024u * 1024u },
+  { "RSV_Table", "/dev/rsv_table", "/mnt/rsv_table", "/mnt/rsv_table/rsv.bin",      0x07A00000u,  2u * 1024u * 1024u },
+  { "Imp_Flags", "/dev/imp_flags", "/mnt/imp_flags", "/mnt/imp_flags/flags.bin",    0x07C00000u,  2u * 1024u * 1024u },
+  { "Part_Size", "/dev/part_size", "/mnt/part_size", "/mnt/part_size/size.bin",     0x07E00000u,  2u * 1024u * 1024u },
 };
 
 static int         g_backup_fd   = -1;
@@ -274,11 +276,13 @@ static const struct msn_flash_part_s *msn_find_fm2_part(uint8_t d_byte, uint8_t 
     {
       switch (f_byte)
         {
-          case 0xF5u: dev = "/dev/cam_rgb";   break;
-          case 0xF6u: dev = "/dev/cam_nir";   break;
-          case 0xF7u: dev = "/dev/epdm";      break;
-          case 0xF8u: dev = "/dev/adcs";      break;
-          case 0xFBu: dev = "/dev/dpm";       break;
+          case 0xF1u: dev = "/dev/cam_log";  break;
+          case 0xF5u: dev = "/dev/cam_rgb";  break;
+          case 0xF6u: dev = "/dev/cam_nir";  break;
+          case 0xF7u: dev = "/dev/epdm";     break;
+          case 0xF8u: dev = "/dev/adcs";     break;
+          case 0xFBu: dev = "/dev/dpm";      break;
+          case 0xFCu: dev = "/dev/adcs_mtq"; break;
           default: break;
         }
     }
@@ -376,6 +380,12 @@ static void msn_handle_fm2_erase_all(void)
 
 static void msn_handle_fm2_erase(uint8_t d_byte, uint8_t f_byte, const uint8_t *cmd13)
 {
+  if (d_byte == 0xD4u && f_byte == 0xFCu)
+    {
+      msn_handle_fm2_erase_all();
+      return;
+    }
+
   uint8_t ack = 0xEEu;
   uint8_t lookup_f = f_byte;
   if (d_byte == 0xD4u && f_byte == 0xF5u)
@@ -1636,7 +1646,10 @@ static void ADCS_HwInit(uint8_t *gyro_id_out, uint8_t *mag_id_out)
     }
 }
 
-static void ADCS_StartMission(void)
+static uint32_t g_epdm_duration_ms = EPDM_DURATION_MS;
+static bool     g_adcs_mtq_mode    = false;
+
+static void ADCS_StartMission(bool mtq_mode)
 {
   if (adcs_msn_active || epdm_active || cam_active || cam_draining)
     {
@@ -1648,11 +1661,13 @@ static void ADCS_StartMission(void)
   uint8_t mag_id = 0;
   ADCS_HwInit(&gyro_id, &mag_id);
 
-  Debug_Printf("[ADCS] Mission started (1 min @ 1 Hz, 80%% MTQ ON / 20%% OFF) | Gyro=0x%02X | Mag=0x%02X\r\n",
+  g_adcs_mtq_mode = mtq_mode;
+  Debug_Printf("[ADCS] %s started (1 min @ 1 Hz) | Gyro=0x%02X | Mag=0x%02X\r\n",
+               mtq_mode ? "Mode 2 (EKF B-dot + 2 MTQ)" : "Mode 1 (Gyro+Mag only)",
                gyro_id, mag_id);
 
   static const uint8_t adcs_hdr[4] = { 'A', 'D', 'C', 'S' };
-  msn_backup_open(msn_find_fm2_part(0xD4u, 0xF8u), true);
+  msn_backup_open(msn_find_fm2_part(0xD4u, mtq_mode ? 0xFCu : 0xF8u), true);
   msn_backup_write(adcs_hdr, 4u);
   uart_write_all(g_fd_uart7, adcs_hdr, 4u, CAM_UART_TIMEOUT);
 
@@ -1746,7 +1761,18 @@ static void ADCS_Service(void)
         }
 
       adcs_sample_count++;
-      ADCS_EKF_Predict_Bdot(gx, gy, gz, mx, my, mz);
+      if (g_adcs_mtq_mode)
+        {
+          ADCS_EKF_Predict_Bdot(gx, gy, gz, mx, my, mz);
+        }
+      else
+        {
+          g_mtq1_sign = 0u;
+          g_mtq2_sign = 0u;
+          g_mtq1_duty = 0u;
+          g_mtq2_duty = 0u;
+          ADCS_MTQ_Set(false, 0u, 0u, 0.0f, 0.0f);
+        }
 
       uint8_t pkt[24];
       int32_t mtq1_ut100 = ADCS_CalcMtqUt100(g_mtq1_sign, g_mtq1_duty);
@@ -1814,7 +1840,7 @@ static void ADCS_Service(void)
 /*  EPDM Mission Control                                              */
 /* ================================================================== */
 
-static void EPDM_StartMission(void)
+static void EPDM_StartMission(uint32_t duration_ms)
 {
   if (epdm_active || cam_active || cam_draining)
     {
@@ -1827,6 +1853,8 @@ static void EPDM_StartMission(void)
       Debug_Printf("[ERROR] UART4 EPDM reception failed\r\n");
       return;
     }
+
+  g_epdm_duration_ms       = (duration_ms > 0u) ? duration_ms : EPDM_DURATION_MS;
 
   epdm_head                = 0;
   epdm_tail                = 0;
@@ -2048,16 +2076,41 @@ static void Camera_ForwardOneChunk(void)
       return;
     }
 
+  static uint8_t s_cam_log_active = 0u;
+  static uint8_t s_cam_log_cad9   = 0u;
   while ((read_index != head_snapshot) && (count < CAM_TX_CHUNK_SIZE))
     {
       uint8_t b = cam_rx_buffer[read_index];
       tx_buffer[count++] = b;
       read_index = (uint16_t)((read_index + 1u) & CAM_RX_BUFFER_MASK);
 
-      if (sim_prev_ok && sim_prev == 0xFFu)
+      if (sim_prev_ok && sim_prev == 0xCAu && b == 0xD8u && !sim_in_frame && g_cam_bkp_img == 0u)
+        {
+          if (!s_cam_log_active)
+            {
+              s_cam_log_active = 1u;
+              s_cam_log_cad9   = 0u;
+              msn_backup_open(msn_find_fm2_part(0xD4u, 0xF1u), true);
+            }
+        }
+      else if (s_cam_log_active && sim_prev_ok && sim_prev == 0xCAu && b == 0xD9u)
+        {
+          s_cam_log_cad9++;
+          if (s_cam_log_cad9 >= 5u)
+            {
+              s_cam_log_active = 0u;
+              msn_backup_open(msn_find_fm2_part(0xD4u, 0xF5u), true);
+            }
+        }
+      else if (sim_prev_ok && sim_prev == 0xFFu)
         {
           if (b == 0xD8u)
             {
+              if (s_cam_log_active)
+                {
+                  s_cam_log_active = 0u;
+                  msn_backup_open(msn_find_fm2_part(0xD4u, 0xF5u), true);
+                }
               sim_in_frame = 1;
             }
           else if (b == 0xD9u && sim_in_frame)
@@ -2486,15 +2539,20 @@ int main(int argc, FAR char *argv[])
                           {
                             Camera_StartCapture();
                           }
-                        else if (mcu_id == MCU_ID_EPDM)
+                        else if (mcu_id == MCU_ID_EPDM || mcu_id == 0x07u || mcu_id == 0x08u)
                           {
-                            Debug_Printf("[MSN] EPDM mission command accepted\r\n");
-                            EPDM_StartMission();
+                            uint32_t dur = (mcu_id == 0x08u) ? 300000u :
+                                           (mcu_id == 0x07u) ? 180000u : 60000u;
+                            Debug_Printf("[MSN] EPDM mission command accepted (%lu ms)\r\n",
+                                         (unsigned long)dur);
+                            EPDM_StartMission(dur);
                           }
-                        else if (mcu_id == MCU_ID_ADCS)
+                        else if (mcu_id == MCU_ID_ADCS || mcu_id == 0x06u)
                           {
-                            Debug_Printf("[MSN] ADCS mission command accepted\r\n");
-                            ADCS_StartMission();
+                            bool mtq = (mcu_id == 0x06u);
+                            Debug_Printf("[MSN] ADCS %s command accepted\r\n",
+                                         mtq ? "Mode 2 (MTQ)" : "Mode 1 (Sensor)");
+                            ADCS_StartMission(mtq);
                           }
                         else if (op0 == 0xFFu && op1 == 0xBEu && op2 == 0xBBu)
                           {
@@ -2519,14 +2577,15 @@ int main(int argc, FAR char *argv[])
                           }
                       }
                   }
-                else if (adcs_ascii_match_idx == 3u && rx_b == 'S')
+                else if (adcs_ascii_match_idx == 3u && (rx_b == 'S' || rx_b == '1' || rx_b == '2'))
                   {
+                    bool mtq = (rx_b == '2');
                     adcs_ascii_match_idx = 0;
                     cam_ascii_match_idx  = 0;
                     epdm_ascii_match_idx = 0;
                     handshake_match_idx  = 0;
-                    Debug_Printf("[OBC] Command 'ADCS' RECEIVED\r\n");
-                    ADCS_StartMission();
+                    Debug_Printf("[OBC] Command 'ADC%c' RECEIVED\r\n", (char)rx_b);
+                    ADCS_StartMission(mtq);
                   }
                 else if (handshake_match_idx == 1u && rx_b == 'S')
                   {
@@ -2559,7 +2618,7 @@ int main(int argc, FAR char *argv[])
                     epdm_ascii_match_idx = 0;
                     adcs_ascii_match_idx = 0;
                     handshake_match_idx  = 0;
-                    EPDM_StartMission();
+                    EPDM_StartMission(EPDM_DURATION_MS);
                   }
                 else
                   {
@@ -2583,15 +2642,19 @@ int main(int argc, FAR char *argv[])
                       {
                         epdm_ascii_match_idx++;
                       }
-                    else if (epdm_ascii_match_idx == 3u && rx_b == 'M')
+                    else if (epdm_ascii_match_idx == 3u &&
+                             (rx_b == 'M' || rx_b == '1' || rx_b == '3' || rx_b == '5'))
                       {
+                        uint32_t dur = (rx_b == '5') ? 300000u :
+                                       (rx_b == '3') ? 180000u : 60000u;
                         epdm_ascii_match_idx = 0;
                         cam_ascii_match_idx  = 0;
                         adcs_ascii_match_idx = 0;
                         handshake_match_idx  = 0;
                         matched_cmd          = 1;
-                        Debug_Printf("[OBC] Command 'EPDM' RECEIVED\r\n");
-                        EPDM_StartMission();
+                        Debug_Printf("[OBC] Command 'EPD%c' RECEIVED (%lu ms)\r\n",
+                                     (char)rx_b, (unsigned long)dur);
+                        EPDM_StartMission(dur);
                       }
                     else
                       {
@@ -2832,7 +2895,7 @@ int main(int argc, FAR char *argv[])
               EPDM_ForwardData(false);
             }
 
-          if ((uint32_t)(now_epdm - epdm_start_tick) >= EPDM_DURATION_MS)
+          if ((uint32_t)(now_epdm - epdm_start_tick) >= g_epdm_duration_ms)
             {
               EPDM_StopMission();
             }

@@ -99,11 +99,17 @@ struct shared_ring_rx
 #define IPC_SHARED_STATUS_BASE 0x20008200UL
 #define SHARED_STATUS_MAGIC    0x53544154UL /* "STAT" */
 
+#define SAT_POWER_MODE_NORMAL    0U  /* V_bat > 3.66 V */
+#define SAT_POWER_MODE_SAFE      1U  /* 3.48 V <= V_bat <= 3.66 V */
+#define SAT_POWER_MODE_CRITICAL  2U  /* V_bat < 3.48 V */
+
 struct shared_status_s
 {
   volatile uint32_t magic;
   volatile uint32_t downlink_active; /* 1 = M0+ RF TX active; M4 pauses heavy workload */
   volatile uint32_t m4_paused;       /* 1 = M4 confirmed paused */
+  volatile uint32_t power_mode;      /* SAT_POWER_MODE_* */
+  volatile uint32_t batt_mv;         /* Total battery voltage in mV */
 };
 
 #define SHARED_STATUS \
@@ -123,6 +129,32 @@ static inline bool sat_is_downlink_active(void)
       return (SHARED_STATUS->downlink_active != 0U);
     }
   return false;
+}
+
+static inline void sat_set_power_mode(uint32_t mode, uint32_t batt_mv)
+{
+  SHARED_STATUS->magic = SHARED_STATUS_MAGIC;
+  SHARED_STATUS->power_mode = mode;
+  SHARED_STATUS->batt_mv = batt_mv;
+  __asm__ volatile ("dmb" ::: "memory");
+}
+
+static inline uint32_t sat_get_power_mode(void)
+{
+  if (SHARED_STATUS->magic == SHARED_STATUS_MAGIC)
+    {
+      return SHARED_STATUS->power_mode;
+    }
+  return SAT_POWER_MODE_NORMAL;
+}
+
+static inline uint32_t sat_get_batt_mv(void)
+{
+  if (SHARED_STATUS->magic == SHARED_STATUS_MAGIC)
+    {
+      return SHARED_STATUS->batt_mv;
+    }
+  return 0U;
 }
 
 /* ------------------------------------------------------------

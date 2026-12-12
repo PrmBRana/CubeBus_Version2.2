@@ -141,7 +141,7 @@ static inline __attribute__((unused)) bool Sat_Callsign_Char_OK(uint8_t shifted)
  * is first validated and in STATE_DOWNLINK.
  */
 typedef struct {
-    bool flash, erase, real_cam, cam_on, cam_download, ping, adcs, epdm, hk;
+    bool flash, erase, real_cam, cam_on, cam_download, ping, adcs, epdm, hk, kill_sw;
     uint8_t ant_cmd; /* 1=DE EF AA (deploy), 2=DE EF AB (reset flag=0), 3=DE EF AC (set flag=1) */
     uint8_t dpm_cmd; /* 1=DF AB D1 (enable), 2=FD BA D0 (disable), 3=D1 61 (relay) */
 } SatTcClass_t;
@@ -172,14 +172,15 @@ static void Sat_Classify_Telecommand(const uint8_t *p, uint16_t plen, SatTcClass
                       (op0 == 0x1E && (op1 == 0xD1 || op1 == 0xD2 || op1 == 0xD3 || op1 == 0xD4)) ||
                       ((op0 == 0x1C || op0 == 0xC9) && op1 == 0xD3);
     c->flash        = (op0 == 0x1D && op1 == 0xD1 && (op2 == 0xF4 || op2 == 0xF8)) ||
-                      (op0 == 0x1D && op1 == 0xD2 && (op2 == 0xF7 || op2 == 0xF8)) ||
+                      (op0 == 0x1D && op1 == 0xD2 && (op2 == 0xF1 || op2 == 0xF7 || op2 == 0xF8 || op2 == 0xFC)) ||
                       (op0 == 0x1D && (op1 == 0xD3 || op1 == 0xD4)) ||
-                      (op2 == 0xF8) || (data_id == 0x00F8);
+                      (op2 == 0xF8) || (op2 == 0xFC) || (op2 == 0xF1) || (data_id == 0x00F8);
     c->hk           = (op0 == 0x1D && (op1 == 0xD1 || op1 == 0xD2) && (op2 == 0xF2 || op2 == 0xF3)) ||
                       (data_id == 0x0001 || data_id == 0x0002 || data_id == 0x00F2 || data_id == 0x00F3) ||
                       (mcu_id == CMD_TYPE_HK && op0 == 0x1D && (op2 == 0xF2 || op2 == 0xF3 || op1 == 0xD1) && !c->ping);
-    c->adcs         = (mcu_id == 0x03 || (op0 == 0xA0 && op1 == 0x53 && op2 == 0xCF));
+    c->adcs         = (mcu_id == 0x03 || mcu_id == 0x06 || (op0 == 0xA0 && op1 == 0x53 && op2 == 0xCF));
     c->epdm         = (mcu_id == 0x05 || (op0 == 0xEC && op1 == 0xCF && op2 == 0xCF));
+    c->kill_sw      = (mcu_id == CMD_TYPE_HK && op0 == 0xFF && (op1 == 0xDE || op1 == 0xED) && op2 == 0xCF);
     if (mcu_id == CMD_TYPE_HK && op0 == 0xDE && op1 == 0xEF) {
         if (op2 == 0xAA) c->ant_cmd = 1;
         else if (op2 == 0xAB) c->ant_cmd = 2;
@@ -194,7 +195,7 @@ static void Sat_Classify_Telecommand(const uint8_t *p, uint16_t plen, SatTcClass
 
 static bool Sat_Tc_Is_Known(const SatTcClass_t *c)
 {
-    return c->flash || c->erase || c->real_cam || c->cam_on || c->cam_download || c->ping || c->hk || c->adcs || c->epdm || (c->ant_cmd != 0) || (c->dpm_cmd != 0);
+    return c->flash || c->erase || c->real_cam || c->cam_on || c->cam_download || c->ping || c->hk || c->adcs || c->epdm || c->kill_sw || (c->ant_cmd != 0) || (c->dpm_cmd != 0);
 }
 
 static bool Sat_Tc_Is_Valid(const SatTcClass_t *c, const uint8_t *p, uint16_t plen)
@@ -673,6 +674,13 @@ int main(void) {
              * ================================================================
              */
             case STATE_CW: {
+                if (sat_get_power_mode() == SAT_POWER_MODE_CRITICAL) {
+                    /* Critical mode (<3.48V): stop CW and stop listening until >=3.48V */
+                    SUBGRF_SetStandby(STDBY_XOSC);
+                    HAL_Delay(1000);
+                    break;
+                }
+
                 uint32_t now = HAL_GetTick();
 
                 /* If a command was serviced recently, hold/stuck CW beacons so Ground Station has full uplink access */
@@ -716,7 +724,7 @@ int main(void) {
                                              cfg->cwTuningPostDelayMs,
                                              cfg->cwInterStringDelayMs);
                     s_cw_step = 1; /* Next CW will be CW2 */
-                    uart1_printf("\r\n>>> [M0+] CW1 COMPLETE. ENTERING %lu S RX LISTEN <<<\r\n",
+                    uart1_printf("\r\n[M0+] CW1 DONE -> RX %lus\r\n",
                                  (unsigned long)(SAT_LISTEN_DURATION_MS / 1000UL));
                 } else {
                     /* Format and transmit CW2 (Currents & Status Flags) */
@@ -738,14 +746,14 @@ int main(void) {
                                              cfg->cwTuningPostDelayMs,
                                              cfg->cwInterStringDelayMs);
                     s_cw_step = 0; /* Next CW will be CW1 */
-                    uart1_printf("\r\n>>> [M0+] CW2 COMPLETE. ENTERING %lu S RX LISTEN <<<\r\n",
+                    uart1_printf("\r\n[M0+] CW2 DONE -> RX %lus\r\n",
                                  (unsigned long)(SAT_LISTEN_DURATION_MS / 1000UL));
                 }
 
-                /* After CW, arm RX and enter 30s command listen window */
+                /* After CW, arm RX and enter command listen window */
                 listen_start_tick = HAL_GetTick();
                 RadioApp_StartRx();
-                uart1_printf(">>> [M0+] RX Listening armed on 435.313 MHz (%lu s window) <<<\r\n\r\n",
+                uart1_printf("[M0+] RX 435.313MHz (%lus)\r\n",
                              (unsigned long)(SAT_LISTEN_DURATION_MS / 1000UL));
                 app_state = STATE_COMMAND_LISTEN;
                 break;
@@ -761,6 +769,13 @@ int main(void) {
              * ================================================================
              */
             case STATE_COMMAND_LISTEN: {
+                if (sat_get_power_mode() == SAT_POWER_MODE_CRITICAL) {
+                    /* Critical mode (<3.48V): stop listening and wait in STATE_CW */
+                    SUBGRF_SetStandby(STDBY_XOSC);
+                    app_state = STATE_CW;
+                    break;
+                }
+
                 uint32_t now = HAL_GetTick();
 
                 /* Check for pending IPCC Handshake from M4 */
@@ -806,7 +821,14 @@ int main(void) {
                 if (rx_done_flag) {
                     rx_done_flag = 0;
 
-                    if (s_cmd_service_active) {
+                    if (sat_get_power_mode() == SAT_POWER_MODE_CRITICAL) {
+                    /* Critical mode (<3.48V): stop CW and stop listening until >=3.48V */
+                    SUBGRF_SetStandby(STDBY_XOSC);
+                    HAL_Delay(1000);
+                    break;
+                }
+
+                if (s_cmd_service_active) {
                         /* Active command in progress: do not receive any new command */
                         break;
                     }
@@ -949,9 +971,20 @@ int main(void) {
                     pl = cmd_norm;
                     plen = cmd_norm_len;
 
-                    uart1_printf(" *** COMMAND RECEIVED: YES (from %s, opcode 0x%02X, %u bytes, %s) -> TRANSITIONING TO STATE_DOWNLINK ***\r\n",
-                                 src_cs, pl[0], plen,
-                                 is_telecommand ? (plen == 8 ? "8B telecommand" : "13B telecommand") : "burst request");
+                    if (sat_get_power_mode() == SAT_POWER_MODE_SAFE && !(plen == 1)) {
+                        SatTcClass_t safe_tc;
+                        Sat_Classify_Telecommand(pl, plen, &safe_tc);
+                        if (!safe_tc.ping) {
+                            uart1_puts("[SAFE] NACK\r\n");
+                            SUBGRF_SetStandby(STDBY_XOSC);
+                            Satellite_Send_Nack(SAT_ERR_INVALID_CMD, SAT_MISSION_UNKNOWN);
+                            RadioApp_StartRx();
+                            break;
+                        }
+                    }
+
+                    uart1_printf("[M0+] CMD RX (%s, 0x%02X, %uB) -> DOWNLINK\r\n",
+                                 src_cs, pl[0], plen);
 
                     /* Store pending command and transition to STATE_DOWNLINK */
                     memcpy(s_pending_cmd, pl, plen);

@@ -38,15 +38,17 @@ static const struct storage_part_desc_s g_storage_parts[STORAGE_PART_COUNT] =
 {
   [STORAGE_PART_HK1]       = { "HK1",       "/dev/hk1",       "/mnt/hk1",       "/mnt/hk1/telemetry.bin",      0x00000000U, 30U * 1024U * 1024U },
   [STORAGE_PART_HK2]       = { "HK2",       "/dev/hk2",       "/mnt/hk2",       "/mnt/hk2/imu.bin",            0x02000000U, 30U * 1024U * 1024U },
-  [STORAGE_PART_ADCS]      = { "ADCS",      "/dev/adcs",      "/mnt/adcs",      "/mnt/adcs/adcs.bin",          0x04000000U,  7U * 1024U * 1024U },
-  [STORAGE_PART_CAM_RGB]   = { "CAM_RGB",   "/dev/cam_rgb",   "/mnt/cam_rgb",   "/mnt/cam_rgb/capture_01.raw", 0x04800000U, 15U * 1024U * 1024U },
-  [STORAGE_PART_CAM_NIR]   = { "CAM_NIR",   "/dev/cam_nir",   "/mnt/cam_nir",   "/mnt/cam_nir/capture_02.raw", 0x05800000U, 15U * 1024U * 1024U },
-  [STORAGE_PART_EPDM]      = { "EPDM",      "/dev/epdm",      "/mnt/epdm",      "/mnt/epdm/epdm.bin",          0x06800000U,  7U * 1024U * 1024U },
-  [STORAGE_PART_DPM]       = { "DPM",       "/dev/dpm",       "/mnt/dpm",       "/mnt/dpm/dpm.bin",            0x07000000U,  7U * 1024U * 1024U },
-  [STORAGE_PART_RSV_TABLE] = { "RSV_TABLE", "/dev/rsv_table", "/mnt/rsv_table", "/mnt/rsv_table/rsv.bin",      0x07800000U,  1U * 1024U * 1024U },
-  [STORAGE_PART_IMP_FLAGS] = { "IMP_FLAGS", "/dev/imp_flags", "/mnt/imp_flags", "/mnt/imp_flags/flags.bin",    0x07A00000U,  1U * 1024U * 1024U },
-  [STORAGE_PART_PART_SIZE] = { "PART_SIZE", "/dev/part_size", "/mnt/part_size", "/mnt/part_size/size.bin",     0x07C00000U,  1U * 1024U * 1024U },
-  [STORAGE_PART_SEEK_PTR]  = { "SEEK_PTR",  "/dev/seek_ptr",  "/mnt/seek_ptr",  "/mnt/seek_ptr/seek.bin",      0x07E00000U,  1U * 1024U * 1024U },
+  [STORAGE_PART_ADCS]      = { "ADCS",      "/dev/adcs",      "/mnt/adcs",      "/mnt/adcs/adcs.bin",          0x04000000U,  1U * 1024U * 1024U },
+  [STORAGE_PART_ADCS_MTQ]  = { "ADCS_MTQ",  "/dev/adcs_mtq",  "/mnt/adcs_mtq",  "/mnt/adcs_mtq/adcs_mtq.bin",  0x04200000U,  5U * 1024U * 1024U },
+  [STORAGE_PART_CAM_RGB]   = { "CAM_RGB",   "/dev/cam_rgb",   "/mnt/cam_rgb",   "/mnt/cam_rgb/capture_01.raw", 0x04800000U, 13U * 1024U * 1024U },
+  [STORAGE_PART_CAM_NIR]   = { "CAM_NIR",   "/dev/cam_nir",   "/mnt/cam_nir",   "/mnt/cam_nir/capture_02.raw", 0x05600000U, 13U * 1024U * 1024U },
+  [STORAGE_PART_CAM_LOG]   = { "CAM_LOG",   "/dev/cam_log",   "/mnt/cam_log",   "/mnt/cam_log/cam_log.bin",    0x06400000U,  3U * 1024U * 1024U },
+  [STORAGE_PART_SEEK_PTR]  = { "SEEK_PTR",  "/dev/seek_ptr",  "/mnt/seek_ptr",  "/mnt/seek_ptr/seek.bin",      0x06800000U,  1U * 1024U * 1024U },
+  [STORAGE_PART_EPDM]      = { "EPDM",      "/dev/epdm",      "/mnt/epdm",      "/mnt/epdm/epdm.bin",          0x06A00000U,  7U * 1024U * 1024U },
+  [STORAGE_PART_DPM]       = { "DPM",       "/dev/dpm",       "/mnt/dpm",       "/mnt/dpm/dpm.bin",            0x07200000U,  7U * 1024U * 1024U },
+  [STORAGE_PART_RSV_TABLE] = { "RSV_TABLE", "/dev/rsv_table", "/mnt/rsv_table", "/mnt/rsv_table/rsv.bin",      0x07A00000U,  1U * 1024U * 1024U },
+  [STORAGE_PART_IMP_FLAGS] = { "IMP_FLAGS", "/dev/imp_flags", "/mnt/imp_flags", "/mnt/imp_flags/flags.bin",    0x07C00000U,  1U * 1024U * 1024U },
+  [STORAGE_PART_PART_SIZE] = { "PART_SIZE", "/dev/part_size", "/mnt/part_size", "/mnt/part_size/size.bin",     0x07E00000U,  1U * 1024U * 1024U },
 };
 
 /* ========================================================================= */
@@ -746,7 +748,8 @@ int rb_write(const struct image_chunk_s *c)
       return -1;
     }
 
-  storage_part_t part = (c->frame_id == 2) ? STORAGE_PART_CAM_NIR
+  storage_part_t part = (c->frame_id == 3) ? STORAGE_PART_CAM_LOG
+                      : (c->frame_id == 2) ? STORAGE_PART_CAM_NIR
                                            : STORAGE_PART_CAM_RGB;
   uint8_t flags = STORAGE_FLAG_APPEND;
   uint16_t len  = c->len;

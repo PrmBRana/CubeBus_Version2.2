@@ -40,15 +40,17 @@ typedef enum
   STORAGE_PART_HK1       = 0,  /* /dev/hk1       -> /mnt/hk1/telemetry.bin   */
   STORAGE_PART_HK2       = 1,  /* /dev/hk2       -> /mnt/hk2/imu.bin         */
   STORAGE_PART_ADCS      = 2,  /* /dev/adcs      -> /mnt/adcs/adcs.bin       */
-  STORAGE_PART_CAM_RGB   = 3,  /* /dev/cam_rgb   -> /mnt/cam_rgb/capture_01.raw */
-  STORAGE_PART_CAM_NIR   = 4,  /* /dev/cam_nir   -> /mnt/cam_nir/capture_02.raw */
-  STORAGE_PART_EPDM      = 5,  /* /dev/epdm      -> /mnt/epdm/epdm.bin       */
-  STORAGE_PART_DPM       = 6,  /* /dev/dpm       -> /mnt/dpm/dpm.bin         */
-  STORAGE_PART_RSV_TABLE = 7,  /* /dev/rsv_table -> /mnt/rsv_table/rsv.bin   */
-  STORAGE_PART_IMP_FLAGS = 8,  /* /dev/imp_flags -> /mnt/imp_flags/flags.bin */
-  STORAGE_PART_PART_SIZE = 9,  /* /dev/part_size -> /mnt/part_size/size.bin  */
-  STORAGE_PART_SEEK_PTR  = 10, /* /dev/seek_ptr  -> /mnt/seek_ptr/seek.bin   */
-  STORAGE_PART_COUNT     = 11,
+  STORAGE_PART_ADCS_MTQ  = 3,  /* /dev/adcs_mtq  -> /mnt/adcs_mtq/adcs_mtq.bin */
+  STORAGE_PART_CAM_RGB   = 4,  /* /dev/cam_rgb   -> /mnt/cam_rgb/capture_01.raw */
+  STORAGE_PART_CAM_NIR   = 5,  /* /dev/cam_nir   -> /mnt/cam_nir/capture_02.raw */
+  STORAGE_PART_CAM_LOG   = 6,  /* /dev/cam_log   -> /mnt/cam_log/cam_log.bin */
+  STORAGE_PART_SEEK_PTR  = 7,  /* /dev/seek_ptr  -> /mnt/seek_ptr/seek.bin   */
+  STORAGE_PART_EPDM      = 8,  /* /dev/epdm      -> /mnt/epdm/epdm.bin       */
+  STORAGE_PART_DPM       = 9,  /* /dev/dpm       -> /mnt/dpm/dpm.bin         */
+  STORAGE_PART_RSV_TABLE = 10, /* /dev/rsv_table -> /mnt/rsv_table/rsv.bin   */
+  STORAGE_PART_IMP_FLAGS = 11, /* /dev/imp_flags -> /mnt/imp_flags/flags.bin */
+  STORAGE_PART_PART_SIZE = 12, /* /dev/part_size -> /mnt/part_size/size.bin  */
+  STORAGE_PART_COUNT     = 13,
   STORAGE_PART_NONE      = 0xFF
 } storage_part_t;
 
