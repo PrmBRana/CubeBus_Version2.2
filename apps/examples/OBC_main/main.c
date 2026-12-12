@@ -108,7 +108,7 @@ FAR struct spi_dev_s *stm32wl5_spibus_initialize(int bus);
 
 /* ADC1 voltage divider (Sheet 6): R_top = 1.1k, R_bot = 931R -> V_in = V_pin * (2031 / 931) */
 #define ADC1_VDIV_SLOPE       ((1100.0f + 931.0f) / 931.0f)
-#define ADC_BAT_MON_OFFSET_V  0.05f /* +0.05 V multimeter calibration offset for CH00 */
+#define ADC_BAT_MON_OFFSET_V  0.04f /* +0.04 V multimeter calibration offset for CH00 */
 
 /* ADC2 shunt current amps (Sheets 1-3): LMP8640-T (Gain = 20 V/V) + 25mR shunt -> 0.500 V/A */
 #define LMP8640_CURR_SLOPE  (1.0f / (20.0f * 0.025f))
@@ -206,8 +206,9 @@ static int16_t g_last_b2_ibat = 0;
 
 /* SPI clocks */
 
-#define GYRO_SPI_FREQ       8000000
-#define MAG_SPI_FREQ        10000000
+/* Shared 4-device SPI2 bus (ADC1, ADC2, Gyro, Mag): cap at 2 MHz for signal integrity */
+#define GYRO_SPI_FREQ       2000000
+#define MAG_SPI_FREQ        2000000
 
 /* Telemetry packing scales */
 
@@ -499,12 +500,21 @@ static void perform_telemetry_cycle(void)
   printf("==============================================================================================\n");
 
   /**************************************************************************
-   * 1. ADC1
+   * 1. ADC1 (with automatic retry on transient SPI2 glitch)
    **************************************************************************/
 
-  ret = read_adc_chip(ADC1_DEVPATH, adc1_data);
+  ret = -EIO;
+  for (int attempt = 0; attempt < 2; attempt++)
+    {
+      ret = read_adc_chip(ADC1_DEVPATH, adc1_data);
+      if (ret > 0)
+        {
+          break;
+        }
+      usleep(5000);
+    }
 
-  if (ret >= 0)
+  if (ret > 0)
     {
       adc1_read_ok = true;
 
@@ -544,12 +554,21 @@ static void perform_telemetry_cycle(void)
     }
 
   /**************************************************************************
-   * 2. ADC2
+   * 2. ADC2 (with automatic retry on transient SPI2 glitch)
    **************************************************************************/
 
-  ret = read_adc_chip(ADC2_DEVPATH, adc2_data);
+  ret = -EIO;
+  for (int attempt = 0; attempt < 2; attempt++)
+    {
+      ret = read_adc_chip(ADC2_DEVPATH, adc2_data);
+      if (ret > 0)
+        {
+          break;
+        }
+      usleep(5000);
+    }
 
-  if (ret >= 0)
+  if (ret > 0)
     {
       adc2_read_ok = true;
 
@@ -600,20 +619,33 @@ static void perform_telemetry_cycle(void)
     }
 
   /**************************************************************************
-   * 4. Read gyroscope
+   * 4. Read gyroscope (up to 3 attempts with immediate re-init on glitch)
    **************************************************************************/
 
   if (g_spi2 != NULL && g_gyro_initialized)
     {
-      ret = iam20380_read(g_spi2, &gyro_data);
-
-      if (ret == OK)
+      for (int attempt = 0; attempt < 3; attempt++)
         {
-          gyro_read_ok = true;
+          ret = iam20380_read(g_spi2, &gyro_data);
+          if (ret == OK)
+            {
+              gyro_read_ok = true;
+              break;
+            }
+          usleep(10000);
+          if (attempt == 1)
+            {
+              g_gyro_initialized = init_gyro(g_spi2, &g_gyro_cfg);
+              if (!g_gyro_initialized)
+                {
+                  break;
+                }
+            }
         }
-      else
+
+      if (!gyro_read_ok)
         {
-          printf("[OBC_MAIN] ERROR: iam20380_read failed (ret=%d), "
+          printf("[OBC_MAIN] ERROR: iam20380_read failed after retries (ret=%d), "
                  "will re-init on next telemetry cycle\n",
                  ret);
 
@@ -622,20 +654,33 @@ static void perform_telemetry_cycle(void)
     }
 
   /**************************************************************************
-   * 5. Read magnetometer
+   * 5. Read magnetometer (up to 3 attempts with immediate re-init on glitch)
    **************************************************************************/
 
   if (g_spi2 != NULL && g_mag_initialized)
     {
-      ret = mmc5983ma_read(g_spi2, &mag_data);
-
-      if (ret == OK)
+      for (int attempt = 0; attempt < 3; attempt++)
         {
-          mag_read_ok = true;
+          ret = mmc5983ma_read(g_spi2, &mag_data);
+          if (ret == OK)
+            {
+              mag_read_ok = true;
+              break;
+            }
+          usleep(10000);
+          if (attempt == 1)
+            {
+              g_mag_initialized = init_mag(g_spi2, &g_mag_cfg);
+              if (!g_mag_initialized)
+                {
+                  break;
+                }
+            }
         }
-      else
+
+      if (!mag_read_ok)
         {
-          printf("[OBC_MAIN] ERROR: mmc5983ma_read failed (ret=%d), "
+          printf("[OBC_MAIN] ERROR: mmc5983ma_read failed after retries (ret=%d), "
                  "will re-init on next telemetry cycle\n",
                  ret);
 
@@ -747,7 +792,7 @@ static int read_adc_chip(const char *devpath,
   memset(hist, 0, sizeof(hist));
   memset(cnt, 0, sizeof(cnt));
 
-  fd = open(devpath, O_RDONLY);
+  fd = open(devpath, O_RDONLY | O_NONBLOCK);
   if (fd < 0)
     {
       int err = errno;
@@ -759,32 +804,34 @@ static int read_adc_chip(const char *devpath,
     }
 
   /* Run 4 sweeps: discard sweep 0 (warmup), then take median-of-3 across
-   * sweeps 1..3 to eliminate single-frame SPI glitches and DC-DC ripple. */
+   * sweeps 1..3 to eliminate single-frame SPI glitches and DC-DC ripple.
+   * Each sweep retries up to 3 times on transient SPI2/FIFO errors. */
   for (int pass = 0; pass < 4; pass++)
     {
-      ioctl(fd, ANIOC_RESET_FIFO, 0);
-
-      ret = ioctl(fd, ANIOC_TRIGGER, 0);
-      if (ret < 0)
+      int n = 0;
+      for (int tries = 0; tries < 3; tries++)
         {
-          int err = errno;
-          printf("ERROR: ANIOC_TRIGGER failed on %s (errno: %d)\n",
-                 devpath, err);
-          close(fd);
-          return -err;
+          ioctl(fd, ANIOC_RESET_FIFO, 0);
+
+          ret = ioctl(fd, ANIOC_TRIGGER, 0);
+          if (ret < 0)
+            {
+              usleep(2000);
+              continue;
+            }
+
+          nbytes = read(fd, samples, sizeof(samples));
+          if (nbytes > 0)
+            {
+              n = nbytes / (int)sizeof(struct adc_msg_s);
+              if (n > 0)
+                {
+                  break;
+                }
+            }
+          usleep(2000);
         }
 
-      nbytes = read(fd, samples, sizeof(samples));
-      if (nbytes < 0)
-        {
-          int err = errno;
-          printf("ERROR: Read failed on %s (errno: %d)\n",
-                 devpath, err);
-          close(fd);
-          return -err;
-        }
-
-      int n = nbytes / (int)sizeof(struct adc_msg_s);
       if (pass == 0)
         {
           continue; /* Discard warmup pass */
@@ -821,7 +868,7 @@ static int read_adc_chip(const char *devpath,
 
   close(fd);
 
-  return nsamples;
+  return (nsamples > 0) ? nsamples : -EIO;
 }
 
 /****************************************************************************
@@ -3770,8 +3817,9 @@ static size_t adcs_capture_via_lpuart1(bool mtq_mode)
 {
   if (mtq_mode)
     {
+      /* Mode 2 (detumbling + 2 MTQ) runs 5 min (300 s) + handshake/flush margin */
       return mission_capture_via_lpuart1(STORAGE_PART_ADCS_MTQ, true, "ADC2",
-                                             "ADCS-MTQ", "/mnt/adcs_mtq/adcs_mtq.bin", 120000U);
+                                             "ADCS-MTQ", "/mnt/adcs_mtq/adcs_mtq.bin", 360000U);
     }
   return mission_capture_via_lpuart1(STORAGE_PART_ADCS, true, "ADC1",
                                          "ADCS", "/mnt/adcs/adcs.bin", 120000U);
@@ -4218,15 +4266,19 @@ static bool rsv_enqueue_command(const uint8_t *cmd13, uint32_t delay_sec)
 
           if (wr == (ssize_t)sizeof(ent))
             {
-              /* Always point seek_ptr to the latest queued command */
-              g_seek_ptr.read_index    = seq_id;
-              g_seek_ptr.read_offset   = seq_id * (uint32_t)sizeof(struct rsv_entry_s);
+              /* Preserve FIFO order: only advance seek_ptr to seq_id if no earlier entries are pending */
+              bool queue_was_empty = (g_seek_ptr.read_index >= g_seek_ptr.total_entries);
+              if (queue_was_empty)
+                {
+                  g_seek_ptr.read_index  = seq_id;
+                  g_seek_ptr.read_offset = seq_id * (uint32_t)sizeof(struct rsv_entry_s);
+                  g_rsv_head_ent         = ent;
+                  g_rsv_head_idx         = seq_id;
+                  g_rsv_head_valid       = true;
+                  g_rsv_last_log_up      = now_up;
+                }
               g_seek_ptr.total_entries = seq_id + 1U;
               seek_ptr_save();
-              g_rsv_head_ent   = ent;
-              g_rsv_head_idx   = seq_id;
-              g_rsv_head_valid = true;
-              g_rsv_last_log_up = now_up;
               flash_ok = true;
               printf("[OBC_MAIN] [RSV] Queued #%lu (priority=%lu) runs after %s (%lu s) -> target_up=%lu s | seek_read_idx=%lu/%lu\n",
                      (unsigned long)seq_id, (unsigned long)(seq_id + 1U),
@@ -4298,8 +4350,9 @@ static bool rsv_execute_mission_cmd(const uint8_t *cmd13, bool send_ipcc_ack)
   else if (cmd13[1] == CMD_TYPE_ADCS || cmd13[1] == 0x06U)
     {
       bool mtq_mode = (cmd13[1] == 0x06U);
-      printf("[OBC_MAIN] Command: ADCS RUN %s (5V+3.3V+PC13, 1 min @ 1 Hz)\n",
-             mtq_mode ? "MODE 2 (EKF B-dot + 2 MTQ)" : "MODE 1 (Gyro+Mag only)");
+      printf("[OBC_MAIN] Command: ADCS RUN %s (5V+3.3V+PC13, %d min @ 1 Hz)\n",
+             mtq_mode ? "MODE 2 (EKF B-dot + 2 MTQ)" : "MODE 1 (Gyro+Mag only)",
+             mtq_mode ? 5 : 1);
       size_t adcs_len = adcs_capture_via_lpuart1(mtq_mode);
       ok = (adcs_len > 0);
       if (send_ipcc_ack)
@@ -4414,6 +4467,7 @@ static void rsv_process_pending(void)
   uint32_t exec_idx = g_seek_ptr.read_index;
   g_rsv_head_valid = false;
   g_seek_ptr.read_index++;
+  g_seek_ptr.read_offset = g_seek_ptr.read_index * (uint32_t)sizeof(struct rsv_entry_s);
   seek_ptr_save();
 
   printf("\n[OBC_MAIN] [RSV] TIME REACHED! Executing #%lu (%s, MCU=0x%02X OP=%02X %02X %02X) | Seek_Ptr -> %lu/%lu\n",
@@ -6545,6 +6599,7 @@ int obc_main_main(int argc, char *argv[])
    **************************************************************************/
 
   printf("[OBC_MAIN] Initializing M4 <-> M0+ IPC...\n");
+  sat_set_downlink_active(false);
 
   rb_ipc_init();
 

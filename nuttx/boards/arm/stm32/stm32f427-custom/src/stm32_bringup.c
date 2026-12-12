@@ -248,15 +248,17 @@ int stm32_bringup(void)
         {
           { "/dev/hk1",       0x00000000U, 32U * 1024U * 1024U },
           { "/dev/hk2",       0x02000000U, 32U * 1024U * 1024U },
-          { "/dev/adcs",      0x04000000U,  8U * 1024U * 1024U },
-          { "/dev/cam_rgb",   0x04800000U, 16U * 1024U * 1024U },
-          { "/dev/cam_nir",   0x05800000U, 16U * 1024U * 1024U },
-          { "/dev/epdm",      0x06800000U,  8U * 1024U * 1024U },
-          { "/dev/dpm",       0x07000000U,  8U * 1024U * 1024U },
-          { "/dev/rsv_table", 0x07800000U,  2U * 1024U * 1024U },
-          { "/dev/imp_flags", 0x07A00000U,  2U * 1024U * 1024U },
-          { "/dev/part_size", 0x07C00000U,  2U * 1024U * 1024U },
-          { "/dev/seek_ptr",  0x07E00000U,  2U * 1024U * 1024U },
+          { "/dev/adcs",      0x04000000U,  2U * 1024U * 1024U },
+          { "/dev/adcs_mtq",  0x04200000U,  6U * 1024U * 1024U },
+          { "/dev/cam_rgb",   0x04800000U, 14U * 1024U * 1024U },
+          { "/dev/cam_nir",   0x05600000U, 14U * 1024U * 1024U },
+          { "/dev/cam_log",   0x06400000U,  4U * 1024U * 1024U },
+          { "/dev/seek_ptr",  0x06800000U,  2U * 1024U * 1024U },
+          { "/dev/epdm",      0x06A00000U,  8U * 1024U * 1024U },
+          { "/dev/dpm",       0x07200000U,  8U * 1024U * 1024U },
+          { "/dev/rsv_table", 0x07A00000U,  2U * 1024U * 1024U },
+          { "/dev/imp_flags", 0x07C00000U,  2U * 1024U * 1024U },
+          { "/dev/part_size", 0x07E00000U,  2U * 1024U * 1024U },
         };
 
         int reg_ok = 0;
@@ -271,7 +273,7 @@ int stm32_bringup(void)
                 reg_ok++;
               }
           }
-        printf("[ADCS/MSN] Registered %d/11 SPI3 Backup Flash partitions (128 MB)\n", reg_ok);
+        printf("[ADCS/MSN] Registered %d/13 SPI3 Backup Flash partitions (128 MB)\n", reg_ok);
 #endif
       }
   }

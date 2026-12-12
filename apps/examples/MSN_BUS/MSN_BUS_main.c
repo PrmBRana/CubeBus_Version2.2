@@ -300,9 +300,16 @@ static const struct msn_flash_part_s *msn_find_fm2_part(uint8_t d_byte, uint8_t 
   return NULL;
 }
 
+static uint8_t OBC_BufferPop(uint8_t *data);
+
 static bool msn_uart7_read_exact(uint8_t *buf, size_t len, uint32_t timeout_ms)
 {
   size_t got = 0u;
+  /* First consume any bytes already drained into OBC_Buffer by drain_uart7_obc() */
+  while (got < len && OBC_BufferPop(&buf[got]))
+    {
+      got++;
+    }
   uint32_t t0 = get_tick_ms();
   while (got < len && (uint32_t)(get_tick_ms() - t0) < timeout_ms)
     {
@@ -464,6 +471,8 @@ static void msn_handle_fm2_copy(uint8_t d_byte, uint8_t f_byte)
     {
       uint8_t nack = 0xEEu;
       uart_write_all(g_fd_uart7, &nack, 1u, 100u);
+      Debug_Printf("[MSN FM-2 COPY] %s header timeout\r\n",
+                   part ? part->name : "UNKNOWN");
       return;
     }
   uint32_t total_len = ((uint32_t)hdr[0] << 24) | ((uint32_t)hdr[1] << 16) |
@@ -1647,7 +1656,8 @@ static void ADCS_HwInit(uint8_t *gyro_id_out, uint8_t *mag_id_out)
 }
 
 static uint32_t g_epdm_duration_ms = EPDM_DURATION_MS;
-static bool     g_adcs_mtq_mode    = false;
+static bool     g_adcs_mtq_mode      = false;
+static uint16_t g_adcs_target_samples = ADCS_DURATION_SAMPLES;
 
 static void ADCS_StartMission(bool mtq_mode)
 {
@@ -1662,8 +1672,10 @@ static void ADCS_StartMission(bool mtq_mode)
   ADCS_HwInit(&gyro_id, &mag_id);
 
   g_adcs_mtq_mode = mtq_mode;
-  Debug_Printf("[ADCS] %s started (1 min @ 1 Hz) | Gyro=0x%02X | Mag=0x%02X\r\n",
+  g_adcs_target_samples = mtq_mode ? 300u : ADCS_DURATION_SAMPLES; /* Mode 2 detumbling = 5 min, Mode 1 Gyro+Mag = 1 min */
+  Debug_Printf("[ADCS] %s started (%u min @ 1 Hz) | Gyro=0x%02X | Mag=0x%02X\r\n",
                mtq_mode ? "Mode 2 (EKF B-dot + 2 MTQ)" : "Mode 1 (Gyro+Mag only)",
+               mtq_mode ? 5u : 1u,
                gyro_id, mag_id);
 
   static const uint8_t adcs_hdr[4] = { 'A', 'D', 'C', 'S' };
@@ -1817,14 +1829,15 @@ static void ADCS_Service(void)
 
   ADCS_MTQ_Set(false, 0u, 0u, 0.0f, 0.0f);
 
-  if (adcs_sample_count >= ADCS_DURATION_SAMPLES)
+  if (adcs_sample_count >= g_adcs_target_samples)
     {
       uart_write_all(g_fd_uart7, k_msn_eoi5, sizeof(k_msn_eoi5), CAM_UART_TIMEOUT);
       msn_backup_write(k_msn_eoi5, 2u);
       msn_backup_close();
       adcs_sent_bytes += sizeof(k_msn_eoi5);
       adcs_msn_active = 0;
-      Debug_Printf("[ADCS] 1-min mission complete (%u samples, %lu B + 5x FF D9, MTQ OFF)\r\n",
+      Debug_Printf("[ADCS] %u-min mission complete (%u samples, %lu B + 5x FF D9, MTQ OFF)\r\n",
+                   g_adcs_mtq_mode ? 5u : 1u,
                    (unsigned)adcs_sample_count, (unsigned long)adcs_sent_bytes);
       adcs_state = ADCS_STATE_WAIT_HANDSHAKE;
       handshake_match_idx = 0;

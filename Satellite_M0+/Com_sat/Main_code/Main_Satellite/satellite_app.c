@@ -1512,7 +1512,7 @@ void Satellite_Handle_Flash_Read(
         flash_req_send(start_addr, num_pkts);
     }
 
-    static const uint32_t CHUNK_TIMEOUT_MS = 4000U;
+    static const uint32_t CHUNK_TIMEOUT_MS = 10000U;
     bool ipc_active = (SHARED_FLASH_DATA->magic == FLASH_DATA_MAGIC);
 
     for (uint16_t p = 0; p < num_pkts; p++)

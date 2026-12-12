@@ -171,6 +171,7 @@ static int ads7953_readall(FAR struct adc_dev_s *dev)
   uint8_t ch;
   int32_t val;
   int cycle;
+  int valid = 0;
   int ret;
 
   ret = nxmutex_lock(&priv->lock);
@@ -230,6 +231,7 @@ static int ads7953_readall(FAR struct adc_dev_s *dev)
           if (ch == expected_ch)
             {
               priv->cb->au_receive(dev, ch, val);
+              valid++;
             }
         }
     }
@@ -237,7 +239,7 @@ static int ads7953_readall(FAR struct adc_dev_s *dev)
   SPI_LOCK(spi, false);
   nxmutex_unlock(&priv->lock);
 
-  return OK;
+  return (valid > 0) ? OK : -EIO;
 }
 
 /****************************************************************************

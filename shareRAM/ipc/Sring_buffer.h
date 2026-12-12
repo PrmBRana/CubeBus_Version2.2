@@ -133,6 +133,11 @@ static inline bool sat_is_downlink_active(void)
 
 static inline void sat_set_power_mode(uint32_t mode, uint32_t batt_mv)
 {
+  if (SHARED_STATUS->magic != SHARED_STATUS_MAGIC)
+    {
+      SHARED_STATUS->downlink_active = 0U;
+      SHARED_STATUS->m4_paused = 0U;
+    }
   SHARED_STATUS->magic = SHARED_STATUS_MAGIC;
   SHARED_STATUS->power_mode = mode;
   SHARED_STATUS->batt_mv = batt_mv;
@@ -279,8 +284,8 @@ struct flash_req_s
 #define SHARED_FLASH_REQ \
   ((volatile struct flash_req_s *)IPC_FLASH_REQ_BASE)
 
-/* M0+ -> M4: Digipeater message buffer (up to 128 bytes) */
-#define IPC_DPM_MSG_BASE      0x20008200UL
+/* M0+ -> M4: Digipeater message buffer (up to 128 bytes, strictly after SHARED_STATUS @ 0x20008200) */
+#define IPC_DPM_MSG_BASE      0x20008220UL
 #define DPM_MSG_MAGIC         0x44504D31UL  /* "DPM1" */
 #define DPM_MSG_MAX_LEN       128U
 

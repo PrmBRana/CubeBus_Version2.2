@@ -90,11 +90,14 @@ static void mmc5983ma_write_reg(FAR struct spi_dev_s *spi,
   mmc5983ma_configspi(spi);
 
   SPI_SELECT(spi, g_mmc5983ma_cfg.cs, true);
+  up_udelay(1);
 
   SPI_SEND(spi, reg & 0x7f);
   SPI_SEND(spi, value);
 
+  up_udelay(1);
   SPI_SELECT(spi, g_mmc5983ma_cfg.cs, false);
+  up_udelay(2);
 
   SPI_LOCK(spi, false);
 }
@@ -112,11 +115,14 @@ static uint8_t mmc5983ma_read_reg(FAR struct spi_dev_s *spi,
   mmc5983ma_configspi(spi);
 
   SPI_SELECT(spi, g_mmc5983ma_cfg.cs, true);
+  up_udelay(1);
 
   SPI_SEND(spi, reg | 0x80);
   value = SPI_SEND(spi, 0xff);
 
+  up_udelay(1);
   SPI_SELECT(spi, g_mmc5983ma_cfg.cs, false);
+  up_udelay(2);
 
   SPI_LOCK(spi, false);
 
@@ -185,8 +191,11 @@ static int mmc5983ma_measure(FAR struct spi_dev_s *spi,
   mmc5983ma_configspi(spi);
 
   SPI_SELECT(spi, g_mmc5983ma_cfg.cs, true);
+  up_udelay(1);
   SPI_EXCHANGE(spi, tx, rx, sizeof(tx));
+  up_udelay(1);
   SPI_SELECT(spi, g_mmc5983ma_cfg.cs, false);
+  up_udelay(2);
 
   SPI_LOCK(spi, false);
 

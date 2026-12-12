@@ -98,9 +98,9 @@ static uint8_t  s_pending_cmd[AX25_MAX_FRAME_SIZE];
 static uint16_t s_pending_cmd_len = 0;
 static char     s_pending_src_cs[7] = "GROUND";
 
-/* Telemetry data buffers populated via M4 IPC */
-static int16_t b1_data[5] = { 400, 400, 250, 250, 250 }; /* 4.00V, 4.00V, 25.0C, 25.0C, 25.0C */
-static int16_t b2_data[5] = { 100, 100, 100, 0, 0 };     /* 1.00A, 1.00A, 1.00A, Flag1=lifetime_days, Flag2=ant_deployed */
+/* Telemetry data buffers populated via M4 IPC (0.00 defaults until M4 sends live data) */
+static int16_t b1_data[5] = { 0, 0, 0, 0, 0 }; /* 0.00V, 0.00V, 0.0C, 0.0C, 0.0C */
+static int16_t b2_data[5] = { 0, 0, 0, 0, 0 }; /* 0.00A, 0.00A, 0.00A, Flag1=resets, Flag2=ant */
 
 static char cwBeaconlive_msg1[64];
 static char cwBeaconlive_msg2[64];
@@ -1354,7 +1354,7 @@ int main(void) {
                             SHARED_FLASH_REQ->seq = 0;
                             Sat_Forward_Command_To_M4(payload_ptr, payload_len);
                             {
-                                uint32_t wait_ms = 125000UL; /* Both ADCS & EPDM run 1 min + FF D9 footer/flush margin */
+                                uint32_t wait_ms = (payload_len >= 2U && (payload_ptr[1] == 0x06U || payload_ptr[1] == 0x07U || payload_ptr[1] == 0x08U)) ? 365000UL : 125000UL;
                                 uint32_t wait_start = HAL_GetTick();
                                 bool m4_done = false;
                                 while ((HAL_GetTick() - wait_start) < wait_ms) {
