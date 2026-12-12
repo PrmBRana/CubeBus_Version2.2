@@ -761,6 +761,7 @@ namespace OpenBirdsOperation
 
         public class DecodedAx25Frame
         {
+            public byte[] RawOnAirBytes { get; set; }
             public byte[] RawBodyWithFcs { get; set; }
             public byte[] BodyWithoutFcs { get; set; }
             public ushort RxFcs { get; set; }
@@ -814,6 +815,9 @@ namespace OpenBirdsOperation
                 RssiDbm = rssiDb,
                 FullFrameLen = fullWithFlags.Length,
                 PayloadLen = plen,
+                RawOnAirHex = (df.RawOnAirBytes != null && df.RawOnAirBytes.Length > 0)
+                    ? GsExcelLogger.BytesToSpacedHex(df.RawOnAirBytes, 0, df.RawOnAirBytes.Length)
+                    : "",
                 FullAx25Hex = GsExcelLogger.BytesToSpacedHex(fullWithFlags, 0, fullWithFlags.Length),
                 PayloadHex = GsExcelLogger.BytesToSpacedHex(payload, 0, plen),
                 PayloadBytes = payload
@@ -834,6 +838,9 @@ namespace OpenBirdsOperation
             private int bitBuf = 0;
             private int bitCnt = 0;
             private readonly List<byte> frameBytes = new List<byte>(256);
+            private int rawAirBuf = 0;
+            private int rawAirCnt = 0;
+            private readonly List<byte> rawAirBytes = new List<byte>(384);
 
             public G3ruhAx25Decoder(bool invert, Action<string> diagEmit = null)
             {
@@ -868,6 +875,18 @@ namespace OpenBirdsOperation
                     for (int shift = 7; shift >= 0; shift--)
                     {
                         byte rxBit = (byte)(((b >> shift) & 1) ^ (invert ? 1 : 0));
+
+                        if (inFrame && rawAirBytes.Count < 400)
+                        {
+                            rawAirBuf = (rawAirBuf << 1) | rxBit;
+                            rawAirCnt++;
+                            if (rawAirCnt == 8)
+                            {
+                                rawAirBytes.Add((byte)rawAirBuf);
+                                rawAirBuf = 0;
+                                rawAirCnt = 0;
+                            }
+                        }
 
                         // Sync word diagnostic (93 0B 51 DE with <= 2 bit errors)
                         syncSr = (syncSr << 1) | rxBit;
@@ -905,6 +924,7 @@ namespace OpenBirdsOperation
                                         Buffer.BlockCopy(candidate, 0, body, 0, body.Length);
                                         frames.Add(new DecodedAx25Frame
                                         {
+                                            RawOnAirBytes = rawAirBytes.ToArray(),
                                             RawBodyWithFcs = candidate,
                                             BodyWithoutFcs = body,
                                             RxFcs = calc == rxFcsLe ? rxFcsLe : rxFcsBe,
@@ -922,6 +942,7 @@ namespace OpenBirdsOperation
                                         Buffer.BlockCopy(candidate, 0, body, 0, body.Length);
                                         frames.Add(new DecodedAx25Frame
                                         {
+                                            RawOnAirBytes = rawAirBytes.ToArray(),
                                             RawBodyWithFcs = candidate,
                                             BodyWithoutFcs = body,
                                             RxFcs = rxFcsLe,
@@ -935,6 +956,9 @@ namespace OpenBirdsOperation
                                 bitBuf = 0;
                                 bitCnt = 0;
                                 frameBytes.Clear();
+                                rawAirBuf = 0;
+                                rawAirCnt = 0;
+                                rawAirBytes.Clear();
                                 continue;
                             }
                             else if (ones == 5)
@@ -953,6 +977,9 @@ namespace OpenBirdsOperation
                                 frameBytes.Clear();
                                 bitBuf = 0;
                                 bitCnt = 0;
+                                rawAirBuf = 0;
+                                rawAirCnt = 0;
+                                rawAirBytes.Clear();
                                 continue;
                             }
                         }

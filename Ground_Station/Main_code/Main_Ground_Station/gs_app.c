@@ -107,8 +107,8 @@
 #define GS_CW_SAMPLE_MS         5U      /* poll RSSI every 5 ms */
 #define GS_CW_MUTE_AFTER_TX_MS  1500U   /* mute CW decoder 1.5 s after our own TX */
 
-/* Maximum camera buffer (≈9 KB covers a 320×240 JPEG comfortably) */
-#define GS_CAM_BUF_MAX         (10U * 1024U)   /* 10 KB */
+/* Header preview buffer for camera download verification (full image streams over UART to PC) */
+#define GS_CAM_HEAD_LEN         32U
 
 /* ============================================================================
  * CONFIGURATION
@@ -138,9 +138,10 @@ static int16_t  s_last_rssi = -130;
 static int8_t   s_last_snr  = 0;
 
 /* ============================================================================
- * CAMERA REASSEMBLY STATE
+ * CAMERA STREAMING STATE (full JPEG reassembly happens on PC; M0+ keeps 32B header preview)
  * ========================================================================== */
-static uint8_t  gs_cam_buf[GS_CAM_BUF_MAX];
+static uint8_t  gs_cam_head[GS_CAM_HEAD_LEN];
+static uint16_t gs_cam_head_len  = 0;
 static uint32_t gs_cam_bytes     = 0;
 static uint16_t gs_cam_pkt_recv  = 0;
 static uint16_t gs_cam_total     = 0;
@@ -614,6 +615,7 @@ static void GS_Handle_Camera_Chunk(const uint8_t *pkt, uint16_t plen)
     /* Start of new transfer */
     if (pkt_idx == 0 || !gs_cam_active) {
         gs_cam_active   = true;
+        gs_cam_head_len = 0;
         gs_cam_bytes    = 0;
         gs_cam_pkt_recv = 0;
         gs_cam_total    = total_p;
@@ -625,14 +627,17 @@ static void GS_Handle_Camera_Chunk(const uint8_t *pkt, uint16_t plen)
 
     gs_cam_total = total_p;
 
-    /* Write data into reassembly buffer */
-    if (offset + data_len <= GS_CAM_BUF_MAX) {
-        memcpy(&gs_cam_buf[offset], data, data_len);
-        if (offset + data_len > gs_cam_bytes)
-            gs_cam_bytes = offset + data_len;
-    } else {
-        uart2_printf("[GS CAM] WARNING: chunk offset 0x%04lX out of buffer range\r\n",
-                     (unsigned long)offset);
+    /* Track total bytes & capture first 32 bytes for completion preview (full image streams to PC) */
+    if (offset + data_len > gs_cam_bytes) {
+        gs_cam_bytes = offset + data_len;
+    }
+    if (offset < GS_CAM_HEAD_LEN) {
+        uint16_t room = (uint16_t)(GS_CAM_HEAD_LEN - offset);
+        uint16_t take = (data_len < room) ? data_len : room;
+        memcpy(&gs_cam_head[offset], data, take);
+        if ((uint16_t)(offset + take) > gs_cam_head_len) {
+            gs_cam_head_len = (uint16_t)(offset + take);
+        }
     }
 
     /* Check JPEG SOI / EOI in this chunk */
@@ -681,11 +686,10 @@ static void GS_Handle_Camera_Chunk(const uint8_t *pkt, uint16_t plen)
                      gs_cam_jpeg_eoi ? "FOUND (0xFFD9)" : "NOT FOUND");
 
         /* Print first 32 bytes of image for verification */
-        if (gs_cam_bytes >= 2) {
+        if (gs_cam_head_len >= 2) {
             uart2_puts("    First 32 bytes: ");
-            uint16_t print_n = (uint16_t)(gs_cam_bytes < 32 ? gs_cam_bytes : 32);
-            for (uint16_t i = 0; i < print_n; i++)
-                uart2_printf("%02X ", gs_cam_buf[i]);
+            for (uint16_t i = 0; i < gs_cam_head_len; i++)
+                uart2_printf("%02X ", gs_cam_head[i]);
             uart2_puts("\r\n");
         }
         uart2_puts("=======================================================\r\n");
@@ -770,6 +774,13 @@ void GS_Process_Received_Frame(void)
                  (unsigned long)stat_pkts_received,
                  (int)s_last_rssi, (int)s_last_snr, raw_len);
 
+    /* Emit raw received on-air G3RUH hex packet for GS C# logger */
+    uart2_puts("[GS-RAW-HEX] ");
+    for (uint16_t i = 0; i < raw_len; i++) {
+        uart2_printf("%02X ", s_rx_raw[i]);
+    }
+    uart2_puts("\r\n");
+
     uint16_t decoded_len = 0;
     if (!GS_Decode_Frame(s_rx_raw, raw_len,
                          s_rx_decoded, sizeof(s_rx_decoded), &decoded_len)) {
@@ -782,6 +793,13 @@ void GS_Process_Received_Frame(void)
 
     stat_pkts_decoded++;
     uart2_printf("[GS RX] *** AX.25 DECODE OK (%u bytes, FCS verified) ***\r\n", decoded_len);
+
+    /* Emit exact decoded AX.25 G3RUH frame hex (7E ... 7E) for GS C# Excel/Hex logger */
+    uart2_puts("[GS-AX25-HEX] ");
+    for (uint16_t i = 0; i < decoded_len; i++) {
+        uart2_printf("%02X ", s_rx_decoded[i]);
+    }
+    uart2_puts("\r\n");
 
     /* ---- Step 3: Extract source callsign ---- */
     char src_cs[7], dest_cs[7];

@@ -37,6 +37,7 @@ namespace OpenBirdsOperation
         public int SeqGapLost { get; set; }
         public int FullFrameLen { get; set; }
         public int PayloadLen { get; set; }
+        public string RawOnAirHex { get; set; }
         public string FullAx25Hex { get; set; }
         public string PayloadHex { get; set; }
         public string PayloadText { get; set; }
@@ -266,6 +267,10 @@ namespace OpenBirdsOperation
         private int? _uartLastSnr = null;
         private string _uartLastSrc = "9NS2S2";
         private string _uartLastDest = "GROUND";
+        private string _uartLastRawHex = "";
+        private DateTime _uartLastAx25Utc = DateTime.MinValue;
+        private bool _inRaw7eBlock = false;
+        private readonly StringBuilder _raw7eHexAccum = new StringBuilder();
         private FlashChunkRecord _pendingUartFlash = null;
         private int? _lastCwRssi = null;
         private string _lastCwText = "";
@@ -362,6 +367,10 @@ namespace OpenBirdsOperation
                 _lastCwUtc = null;
                 _uartLastRssi = null;
                 _uartLastSnr = null;
+                _uartLastRawHex = "";
+                _uartLastAx25Utc = DateTime.MinValue;
+                _inRaw7eBlock = false;
+                _raw7eHexAccum.Clear();
                 _pendingUartFlash = null;
                 _lastCwRssi = null;
                 _lastCwText = "";
@@ -616,12 +625,13 @@ namespace OpenBirdsOperation
 
         /// <summary>
         /// Feed an incoming serial/text line (from STM32WL55 UART or PlutoSdrLink CW/text stream).
-        /// Always captures CW beacons; for AX.25/HK/CAM/FLASH packets, captures them when not already
-        /// captured directly via PlutoSdrLink.OnAx25FrameDecoded.
+        /// Always captures CW beacons; for AX.25/HK/CAM/FLASH/raw 7E..7E hex packets, captures them
+        /// when not already captured directly via PlutoSdrLink.OnAx25FrameDecoded.
+        /// Returns true if a telemetry/packet/CW record was stored.
         /// </summary>
-        public void ProcessIncomingLine(string rawLine)
+        public bool ProcessIncomingLine(string rawLine)
         {
-            if (string.IsNullOrWhiteSpace(rawLine)) return;
+            if (string.IsNullOrWhiteSpace(rawLine)) return false;
             string line = rawLine.Trim();
             DateTime now = DateTime.UtcNow;
 
@@ -641,7 +651,7 @@ namespace OpenBirdsOperation
                     {
                         _cwRawLog.Add($"[{now:yyyy-MM-dd HH:mm:ss}] {line}");
                     }
-                    return;
+                    return false;
                 }
 
                 if (line.Contains("\"CWRX\""))
@@ -652,8 +662,9 @@ namespace OpenBirdsOperation
                     {
                         string txt = m.Groups[1].Value.Trim();
                         RecordCwBeaconLocked(txt, now, _lastCwRssi, null);
+                        return true;
                     }
-                    return;
+                    return false;
                 }
 
                 if (line.Contains("[CW DECODED]"))
@@ -661,25 +672,25 @@ namespace OpenBirdsOperation
                     _cwRawLog.Add($"[{now:yyyy-MM-dd HH:mm:ss}] {line}");
                     string txt = line.Substring(line.IndexOf("[CW DECODED]") + "[CW DECODED]".Length).Trim();
                     RecordCwBeaconLocked(txt, now, _lastCwRssi, null);
-                    return;
+                    return true;
                 }
 
                 if (line.Contains("[CW TLM-1]"))
                 {
                     _cwRawLog.Add($"[{now:yyyy-MM-dd HH:mm:ss}] {line}");
                     RecordCwTlm1LineLocked(line, now);
-                    return;
+                    return true;
                 }
 
                 if (line.Contains("[CW TLM-2]"))
                 {
                     _cwRawLog.Add($"[{now:yyyy-MM-dd HH:mm:ss}] {line}");
                     RecordCwTlm2LineLocked(line, now);
-                    return;
+                    return true;
                 }
 
                 // Skip AX.25 text-line parsing when PlutoSdrLink already feeds exact binary AX.25 frames
-                if (_plutoDirectMode) return;
+                if (_plutoDirectMode) return false;
 
                 // ---- STM32WL55 Ground Station UART protocol parsing ----
                 if (line.StartsWith("[GS RX] Packet #", StringComparison.OrdinalIgnoreCase))
@@ -688,7 +699,45 @@ namespace OpenBirdsOperation
                     Match mSnr = Regex.Match(line, @"SNR=(-?\d+)");
                     if (mRssi.Success && int.TryParse(mRssi.Groups[1].Value, out int rv)) _uartLastRssi = rv;
                     if (mSnr.Success && int.TryParse(mSnr.Groups[1].Value, out int sv)) _uartLastSnr = sv;
-                    return;
+                    _uartLastRawHex = "";
+                    return false;
+                }
+
+                // Exact raw on-air G3RUH bytes from STM32WL55 GS
+                if (line.StartsWith("[GS-RAW-HEX]", StringComparison.OrdinalIgnoreCase))
+                {
+                    string hexPart = line.Substring("[GS-RAW-HEX]".Length).Trim();
+                    string hexOnly = Regex.Replace(hexPart, @"[^0-9a-fA-F]", "");
+                    if (hexOnly.Length >= 2 && hexOnly.Length % 2 == 0)
+                    {
+                        byte[] rawBytes = HexToBytes(hexOnly);
+                        _uartLastRawHex = BytesToSpacedHex(rawBytes, 0, rawBytes.Length);
+                    }
+                    return false;
+                }
+
+                // Exact decoded AX.25 G3RUH frame (7E ... 7E) from STM32WL55 GS
+                if (line.StartsWith("[GS-AX25-HEX]", StringComparison.OrdinalIgnoreCase))
+                {
+                    string hexPart = line.Substring("[GS-AX25-HEX]".Length).Trim();
+                    string hexOnly = Regex.Replace(hexPart, @"[^0-9a-fA-F]", "");
+                    if (hexOnly.Length >= 36 && hexOnly.Length % 2 == 0)
+                    {
+                        byte[] fullFrame = HexToBytes(hexOnly);
+                        if (RecordRealHexAx25FrameLocked(fullFrame, _uartLastRawHex, "STM32WL55_UART", now, _uartLastRssi, _uartLastSnr))
+                        {
+                            _uartLastAx25Utc = now;
+                            _uartLastRawHex = "";
+                            return true;
+                        }
+                    }
+                    return false;
+                }
+
+                // Standalone raw 7E ... 7E AX.25 hex packet (single-line or multi-line "7e\n<body hex>\n7e")
+                if (TryProcessRaw7eHexLineLocked(line, now))
+                {
+                    return true;
                 }
 
                 if (line.IndexOf("DECODE FAILED", StringComparison.OrdinalIgnoreCase) >= 0)
@@ -706,11 +755,13 @@ namespace OpenBirdsOperation
                         SnrDb = _uartLastSnr,
                         Category = "CRC_ERROR",
                         StreamName = "CRC_ERROR",
+                        RawOnAirHex = _uartLastRawHex ?? "",
                         PayloadText = line
                     };
                     _rawAx25.Add(failRec);
+                    _uartLastRawHex = "";
                     AddLinkEventLocked(now, "CRC_FAIL", line, _uartLastRssi);
-                    return;
+                    return true;
                 }
 
                 if (line.StartsWith("[GS RX] FROM:", StringComparison.OrdinalIgnoreCase))
@@ -721,12 +772,16 @@ namespace OpenBirdsOperation
                         _uartLastSrc = mFt.Groups[1].Value.Trim();
                         _uartLastDest = mFt.Groups[2].Value.Trim();
                     }
-                    return;
+                    return false;
                 }
+
+                // If [GS-AX25-HEX] already captured this exact packet < 1.2s ago, skip duplicate reconstructed rows
+                bool alreadyCapturedByExactAx25 = (now - _uartLastAx25Utc).TotalMilliseconds < 1200.0;
 
                 // HK JSON from STM32WL55 UART
                 if (line.IndexOf("\"type\":\"HK\"", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
+                    if (alreadyCapturedByExactAx25) return false;
                     Match mHex = Regex.Match(line, "\"hex\"\\s*:\\s*\"([0-9a-fA-F]+)\"");
                     Match mRssi = Regex.Match(line, "\"rssi\"\\s*:\\s*(-?\\d+)");
                     int? rssi = mRssi.Success && int.TryParse(mRssi.Groups[1].Value, out int rv) ? (int?)rv : _uartLastRssi;
@@ -736,14 +791,16 @@ namespace OpenBirdsOperation
                         if (!IsAllZeroOrAllFf(payload))
                         {
                             RecordReconstructedUartFrameLocked(payload, now, rssi, _uartLastSnr);
+                            return true;
                         }
                     }
-                    return;
+                    return false;
                 }
 
                 // CAMERA JSON from STM32WL55 UART
                 if (line.IndexOf("\"type\":\"CAMERA\"", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
+                    if (alreadyCapturedByExactAx25) return false;
                     Match mPkt = Regex.Match(line, "\"pkt\"\\s*:\\s*(\\d+)");
                     Match mTot = Regex.Match(line, "\"total\"\\s*:\\s*(\\d+)");
                     Match mOff = Regex.Match(line, "\"offset\"\\s*:\\s*(\\d+)");
@@ -760,14 +817,16 @@ namespace OpenBirdsOperation
                             int dlen = mLen.Success ? int.Parse(mLen.Groups[1].Value) : data.Length;
                             byte[] fullPayload = BuildChunkPayload(0xCA, 0xFE, (ushort)(pkt > 0 ? pkt - 1 : 0), (ushort)tot, off, (ushort)dlen, 0, data);
                             RecordReconstructedUartFrameLocked(fullPayload, now, _uartLastRssi, _uartLastSnr);
+                            return true;
                         }
                     }
-                    return;
+                    return false;
                 }
 
                 // FLASH JSON header from STM32WL55 UART (followed immediately by [FLASH-HEX] line)
                 if (line.IndexOf("\"type\":\"FLASH\"", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
+                    if (alreadyCapturedByExactAx25) return false;
                     Match mPkt = Regex.Match(line, "\"pkt\"\\s*:\\s*(\\d+)");
                     Match mTot = Regex.Match(line, "\"total\"\\s*:\\s*(\\d+)");
                     Match mAddr = Regex.Match(line, "\"addr\"\\s*:\\s*(\\d+)");
@@ -783,13 +842,15 @@ namespace OpenBirdsOperation
                         DataLen = mLen.Success ? int.Parse(mLen.Groups[1].Value) : 0,
                         Status = mStat.Success ? (byte)int.Parse(mStat.Groups[1].Value) : (byte)0
                     };
-                    return;
+                    return false;
                 }
 
                 if (line.IndexOf("[FLASH-HEX]", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
+                    if (alreadyCapturedByExactAx25) { _pendingUartFlash = null; return false; }
                     int idx = line.IndexOf("[FLASH-HEX]", StringComparison.OrdinalIgnoreCase) + "[FLASH-HEX]".Length;
                     string hexOnly = Regex.Replace(line.Substring(idx), @"[^0-9a-fA-F]", "");
+                    bool recorded = false;
                     if (hexOnly.Length >= 4 && hexOnly.Length % 2 == 0)
                     {
                         byte[] data = HexToBytes(hexOnly);
@@ -801,36 +862,194 @@ namespace OpenBirdsOperation
                             byte stat = _pendingUartFlash != null ? _pendingUartFlash.Status : (byte)0;
                             byte[] fullPayload = BuildChunkPayload(0xDA, 0xDB, (ushort)(pkt > 0 ? pkt - 1 : 0), (ushort)tot, addr, (ushort)data.Length, stat, data);
                             RecordReconstructedUartFrameLocked(fullPayload, now, _uartLastRssi, _uartLastSnr);
+                            recorded = true;
                         }
                     }
                     _pendingUartFlash = null;
-                    return;
+                    return recorded;
                 }
 
                 // ACK / NACK / PONG from STM32WL55 UART
                 if (line.IndexOf("\"type\":\"ACK\"", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
+                    if (alreadyCapturedByExactAx25) return false;
                     Match mMsg = Regex.Match(line, "\"msg\"\\s*:\\s*\"([^\"]+)\"");
                     string msg = mMsg.Success ? mMsg.Groups[1].Value : line;
                     RecordUartTextFrameLocked("ACK", "ACK", msg, now);
-                    return;
+                    return true;
                 }
                 if (line.IndexOf("\"type\":\"NACK\"", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
+                    if (alreadyCapturedByExactAx25) return false;
                     Match mMsg = Regex.Match(line, "\"msg\"\\s*:\\s*\"([^\"]+)\"");
                     string msg = mMsg.Success ? mMsg.Groups[1].Value : line;
                     RecordUartTextFrameLocked("NACK", "NACK", msg, now);
-                    return;
+                    return true;
                 }
                 if (line.StartsWith("[GS RX] ASCII response:", StringComparison.OrdinalIgnoreCase))
                 {
+                    if (alreadyCapturedByExactAx25) return false;
                     string msg = line.Substring("[GS RX] ASCII response:".Length).Trim().Trim('"');
                     string cat = (msg.IndexOf("ALIVE", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                   msg.IndexOf("PONG", StringComparison.OrdinalIgnoreCase) >= 0) ? "PONG" : "ASCII";
                     RecordUartTextFrameLocked(cat, cat, msg, now);
-                    return;
+                    return true;
                 }
             }
+            return false;
+        }
+
+        private bool TryProcessRaw7eHexLineLocked(string line, DateTime now)
+        {
+            // Only consider pure space-separated hex byte lines (e.g. "7e", "9c 8a a0 ...", or "7e 9c 8a ... 7e")
+            if (!Regex.IsMatch(line, @"^[0-9a-fA-F]{2}(\s+[0-9a-fA-F]{2})*$"))
+            {
+                if (_inRaw7eBlock)
+                {
+                    _inRaw7eBlock = false;
+                    _raw7eHexAccum.Clear();
+                }
+                return false;
+            }
+
+            string compact = Regex.Replace(line, @"\s+", "").ToUpperInvariant();
+            if (compact.Length < 2 || compact.Length % 2 != 0) return false;
+
+            // Case 1: Single-line complete frame "7E <body >= 18B> 7E"
+            if (compact.Length >= 40 && compact.StartsWith("7E") && compact.EndsWith("7E"))
+            {
+                _inRaw7eBlock = false;
+                _raw7eHexAccum.Clear();
+                byte[] frameBytes = HexToBytes(compact);
+                return RecordRealHexAx25FrameLocked(frameBytes, _uartLastRawHex, "RAW_HEX_STREAM", now, _uartLastRssi, _uartLastSnr);
+            }
+
+            // Case 2: Multi-line frame: "7e" -> "<hex body>" -> "7e"
+            if (compact == "7E")
+            {
+                if (!_inRaw7eBlock)
+                {
+                    _inRaw7eBlock = true;
+                    _raw7eHexAccum.Clear();
+                    _raw7eHexAccum.Append("7E");
+                    return false;
+                }
+                else
+                {
+                    if (_raw7eHexAccum.Length >= 38)
+                    {
+                        _raw7eHexAccum.Append("7E");
+                        byte[] frameBytes = HexToBytes(_raw7eHexAccum.ToString());
+                        _inRaw7eBlock = false;
+                        _raw7eHexAccum.Clear();
+                        return RecordRealHexAx25FrameLocked(frameBytes, _uartLastRawHex, "RAW_HEX_STREAM", now, _uartLastRssi, _uartLastSnr);
+                    }
+                    // Back-to-back 7E flags before payload: keep block open
+                    _raw7eHexAccum.Clear();
+                    _raw7eHexAccum.Append("7E");
+                    return false;
+                }
+            }
+
+            if (_inRaw7eBlock)
+            {
+                if (_raw7eHexAccum.Length + compact.Length <= 800)
+                {
+                    _raw7eHexAccum.Append(compact);
+                }
+                else
+                {
+                    _inRaw7eBlock = false;
+                    _raw7eHexAccum.Clear();
+                }
+            }
+            return false;
+        }
+
+        private bool RecordRealHexAx25FrameLocked(byte[] frameInput, string rawOnAirHex, string sourceLink, DateTime ts, int? rssi, int? snr)
+        {
+            if (frameInput == null || frameInput.Length < 18) return false;
+
+            // Strip outer 0x7E flags if present to get body+FCS
+            int start = 0;
+            int end = frameInput.Length;
+            while (start < end && frameInput[start] == 0x7E) start++;
+            while (end > start && frameInput[end - 1] == 0x7E) end--;
+            int bodyWithFcsLen = end - start;
+            if (bodyWithFcsLen < 18) return false;
+
+            byte[] rawWithFcs = new byte[bodyWithFcsLen];
+            Buffer.BlockCopy(frameInput, start, rawWithFcs, 0, bodyWithFcsLen);
+
+            byte[] fullWithFlags = new byte[bodyWithFcsLen + 2];
+            fullWithFlags[0] = 0x7E;
+            Buffer.BlockCopy(rawWithFcs, 0, fullWithFlags, 1, bodyWithFcsLen);
+            fullWithFlags[fullWithFlags.Length - 1] = 0x7E;
+
+            ushort calcFcs = PlutoSdrLink.Crc16X25(rawWithFcs, 0, bodyWithFcsLen - 2);
+            ushort rxFcsLe = (ushort)(rawWithFcs[bodyWithFcsLen - 2] | (rawWithFcs[bodyWithFcsLen - 1] << 8));
+            ushort rxFcsBe = (ushort)((rawWithFcs[bodyWithFcsLen - 2] << 8) | rawWithFcs[bodyWithFcsLen - 1]);
+            bool crcOk = (calcFcs == rxFcsLe || calcFcs == rxFcsBe);
+            ushort rxFcs = (calcFcs == rxFcsBe) ? rxFcsBe : rxFcsLe;
+
+            var destSb = new StringBuilder(6);
+            for (int i = 0; i < 6; i++)
+            {
+                char ch = (char)((rawWithFcs[i] >> 1) & 0x7F);
+                destSb.Append(ch >= 32 && ch <= 126 ? ch : '?');
+            }
+            int destSsid = (rawWithFcs[6] >> 1) & 0x0F;
+
+            var srcSb = new StringBuilder(6);
+            for (int i = 7; i < 13; i++)
+            {
+                char ch = (char)((rawWithFcs[i] >> 1) & 0x7F);
+                srcSb.Append(ch >= 32 && ch <= 126 ? ch : '?');
+            }
+            int srcSsid = (rawWithFcs[13] >> 1) & 0x0F;
+
+            int plen = Math.Max(0, bodyWithFcsLen - 18);
+            byte[] payload = new byte[plen];
+            if (plen > 0) Buffer.BlockCopy(rawWithFcs, 16, payload, 0, plen);
+
+            var rec = new RawAx25FrameRecord
+            {
+                FrameIndex = _rawAx25.Count + 1,
+                TimestampUtc = ts,
+                ElapsedSec = Math.Round((ts - SessionStartUtc).TotalSeconds, 3),
+                SourceLink = sourceLink ?? "STM32WL55_UART",
+                DestCall = destSb.ToString().Trim(),
+                DestSsid = destSsid,
+                SrcCall = srcSb.ToString().Trim(),
+                SrcSsid = srcSsid,
+                Control = rawWithFcs[14],
+                Pid = rawWithFcs[15],
+                FcsRx = rxFcs,
+                FcsCalc = calcFcs,
+                CrcOk = crcOk,
+                RssiDbm = rssi,
+                SnrDb = snr,
+                FullFrameLen = fullWithFlags.Length,
+                PayloadLen = plen,
+                RawOnAirHex = rawOnAirHex ?? "",
+                FullAx25Hex = BytesToSpacedHex(fullWithFlags, 0, fullWithFlags.Length),
+                PayloadHex = BytesToSpacedHex(payload, 0, plen),
+                PayloadBytes = payload
+            };
+
+            if (!crcOk)
+            {
+                rec.Category = "CRC_ERROR";
+                rec.StreamName = "CRC_ERROR";
+                rec.PayloadText = BytesToPrintableAscii(payload, 0, plen);
+                _rawAx25.Add(rec);
+                AddLinkEventLocked(ts, "CRC_FAIL", $"AX.25 CRC mismatch len={rec.FullFrameLen}B rx=0x{rxFcs:X4} calc=0x{calcFcs:X4}", rssi);
+                return true;
+            }
+
+            ClassifyAndDispatchPayloadLocked(rec);
+            _rawAx25.Add(rec);
+            return true;
         }
 
         private void RecordReconstructedUartFrameLocked(byte[] payload, DateTime ts, int? rssi, int? snr)
@@ -1792,6 +2011,13 @@ namespace OpenBirdsOperation
             WriteRawAx25Excel(pAx25, rawAx25Snap, hkLoss, camLoss, adcsLoss, epdmLoss);
             result.CreatedFiles.Add(pAx25);
 
+            if (rawAx25Snap.Count > 0)
+            {
+                string pHexTxt = Path.Combine(targetFolder, "02_Raw_AX25_Hex_Packets.txt");
+                WriteRawHexPacketsText(pHexTxt, rawAx25Snap);
+                result.CreatedFiles.Add(pHexTxt);
+            }
+
             string pCw = Path.Combine(targetFolder, "03_CW_Beacon_Data.xlsx");
             WriteCwBeaconExcel(pCw, cwSnap, cwRawSnap);
             result.CreatedFiles.Add(pCw);
@@ -2128,6 +2354,7 @@ namespace OpenBirdsOperation
                     "RSSI (dBm)", "SNR (dB)", "Category", "Stream",
                     "Pkt / Seq #", "Total Expected", "Flash Addr (Hex)", "Seq Gap / Lost",
                     "AX.25 Frame Len (B)", "Payload Len (B)",
+                    "Raw Received G3RUH Packet (Hex)",
                     "Full Decoded G3RUH AX.25 Frame (Hex: 7E..7E)",
                     "Payload Only (Hex)", "Payload ASCII / Summary"
                 };
@@ -2173,9 +2400,10 @@ namespace OpenBirdsOperation
                     }
                     ws.Cells[r, 23].Value = f.FullFrameLen;
                     ws.Cells[r, 24].Value = f.PayloadLen;
-                    ws.Cells[r, 25].Value = f.FullAx25Hex ?? "";
-                    ws.Cells[r, 26].Value = f.PayloadHex ?? "";
-                    ws.Cells[r, 27].Value = f.PayloadText ?? "";
+                    ws.Cells[r, 25].Value = f.RawOnAirHex ?? "";
+                    ws.Cells[r, 26].Value = f.FullAx25Hex ?? "";
+                    ws.Cells[r, 27].Value = f.PayloadHex ?? "";
+                    ws.Cells[r, 28].Value = f.PayloadText ?? "";
                     r++;
                 }
                 ApplyBordersAndAutoFit(ws, 85);
@@ -2200,6 +2428,49 @@ namespace OpenBirdsOperation
 
                 SavePackageSafe(pkg, path);
             }
+        }
+
+        public static void WriteRawHexPacketsText(string path, List<RawAx25FrameRecord> frames)
+        {
+            var sb = new StringBuilder();
+            sb.AppendLine("# Ground Station Received Raw G3RUH & Decoded AX.25 Hex Packets");
+            sb.AppendLine($"# Exported UTC: {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss} | Total Frames: {frames.Count}");
+            sb.AppendLine();
+
+            foreach (var f in frames)
+            {
+                string rssiStr = f.RssiDbm.HasValue ? $" RSSI={f.RssiDbm.Value}dBm" : "";
+                string snrStr = f.SnrDb.HasValue ? $" SNR={f.SnrDb.Value}dB" : "";
+                sb.AppendLine($"# Frame #{f.FrameIndex} | {f.TimestampUtc:yyyy-MM-dd HH:mm:ss.fff} UTC | {f.SourceLink} | {f.SrcCall}-{f.SrcSsid} -> {f.DestCall}-{f.DestSsid} | {f.Category} | CRC={(f.CrcOk ? "OK" : "FAIL")}{rssiStr}{snrStr}");
+
+                if (!string.IsNullOrWhiteSpace(f.RawOnAirHex))
+                {
+                    sb.AppendLine($"# Raw Received G3RUH On-Air Hex:");
+                    sb.AppendLine(f.RawOnAirHex.ToLowerInvariant());
+                }
+
+                if (!string.IsNullOrWhiteSpace(f.FullAx25Hex))
+                {
+                    string hex = f.FullAx25Hex.Trim().ToLowerInvariant();
+                    string body = hex;
+                    if (body.StartsWith("7e ")) body = body.Substring(3).Trim();
+                    if (body.EndsWith(" 7e")) body = body.Substring(0, body.Length - 3).Trim();
+                    sb.AppendLine("7e ");
+                    sb.AppendLine(body + " ");
+                    sb.AppendLine("7e ");
+                }
+
+                if (!string.IsNullOrWhiteSpace(f.PayloadText))
+                {
+                    sb.AppendLine($"# Decoded Summary/ASCII: {f.PayloadText}");
+                }
+                sb.AppendLine();
+            }
+
+            string tmp = path + ".tmp";
+            File.WriteAllText(tmp, sb.ToString(), Encoding.UTF8);
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(tmp, path);
         }
 
         public static void WriteCwBeaconExcel(string path, List<CwBeaconRecord> beacons, List<string> rawLogs)

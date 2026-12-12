@@ -3092,11 +3092,12 @@ namespace OpenBirdsOperation
 
             try
             {
-                sessionExcelLogger.ProcessIncomingLine(line);
-                if (line.Contains("\"CWRX\"") || line.Contains("[CW DECODED]") ||
+                bool recorded = sessionExcelLogger.ProcessIncomingLine(line);
+                if (recorded ||
+                    line.Contains("\"CWRX\"") || line.Contains("[CW DECODED]") ||
                     line.Contains("[CW TLM-") || line.Contains("\"type\":\"HK\"") ||
                     line.Contains("\"type\":\"CAMERA\"") || line.Contains("[FLASH-HEX]") ||
-                    line.Contains("DECODE FAILED"))
+                    line.Contains("[GS-AX25-HEX]") || line.Contains("DECODE FAILED"))
                 {
                     MarkExcelDirtyAndRefreshCounter();
                 }

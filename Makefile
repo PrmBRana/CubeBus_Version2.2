@@ -72,8 +72,8 @@ flash_M4: $(M4_DIR)/.config
 	  echo "$(M4_DIR)/nuttx.bin not found. Building NuttX..."; \
 	  $(MAKE) -C $(M4_DIR); \
 	fi
-	@echo "Flashing Satellite CPU1 (NuttX) to 0x08000000 using OpenOCD (CPU2 preserved, PB8 WDT safe)..."
-	@bash ./flash_wdt_safe.sh $(M4_DIR)/nuttx.bin 0x08000000 0 74
+	@echo "Flashing Satellite CPU1 (NuttX) to 0x08000000 using OpenOCD (Page 99 flags & CPU2 preserved, PB8 WDT safe)..."
+	@bash ./flash_wdt_safe.sh $(M4_DIR)/nuttx.bin 0x08000000 0 98
 
 # ==========================================================================
 # 2. FLASH JC1 SATELLITE CORTEX-M0+ (JC1/cpu2: 0x08032000 - 0x0803FFFF)
