@@ -274,6 +274,8 @@ namespace OpenBirdsOperation
         System.Windows.Forms.Timer trackingTimer;
         System.Windows.Forms.Timer serialPollTimer;
         private bool isPollingSerial = false;
+        private System.Threading.Thread serialReadThread = null;
+        private volatile bool serialReadRunning = false;
 
         bool uplinkFlag = false;
 
@@ -511,7 +513,6 @@ namespace OpenBirdsOperation
             }
             catch { }
 
-            TncPort.DataReceived += new SerialDataReceivedEventHandler(DataReceived); //DataReceived is the event handler
             commandList = new commandList();
             commandList.formMain = this;
             commandList.Show();
@@ -1554,7 +1555,7 @@ namespace OpenBirdsOperation
                         TncPort.Handshake = Handshake.None;
                         System.Diagnostics.Trace.WriteLine("Connect STM32WL55 / ADDNICS TNC @ 115200");
                     }
-                    TncPort.ReadTimeout = 500;
+                    TncPort.ReadTimeout = 100;
                     TncPort.WriteTimeout = 1000;
                     TncPort.Open();
                     try { TncPort.DiscardInBuffer(); } catch { }
@@ -1565,6 +1566,7 @@ namespace OpenBirdsOperation
                     FmdRadioButton.Enabled = true; // Telemetry
                     CwRadioButton.Enabled = true;  // Digipeater
                     TncPortConnected = true;
+                    StartSerialReaderThread();
                     TransmitButton.Enabled = true;
                     TncPortComboBox.Enabled = false;
                     TncBaudComboBox.Enabled = false;
@@ -1598,7 +1600,9 @@ namespace OpenBirdsOperation
                     }
                     else
                     {
-                        TncPort.Close();
+                        StopSerialReaderThread();
+                        StopSerialReaderThread();
+                    TncPort.Close();
                     }
                     TncPortConnected = false;
                     TransmitButton.Enabled = false;
@@ -1675,6 +1679,7 @@ namespace OpenBirdsOperation
             }
             catch { }
             try { plutoSdrLink?.Disconnect(); } catch { }
+            StopSerialReaderThread();
             try { if (TncPort.IsOpen) TncPort.Close(); } catch { }
             try { if (RadioPort.IsOpen) RadioPort.Close(); } catch { }
             try { if (RotatorPort.IsOpen) RotatorPort.Close(); } catch { }
@@ -1782,9 +1787,54 @@ namespace OpenBirdsOperation
             }
         }
 
+        private void StartSerialReaderThread()
+        {
+            StopSerialReaderThread();
+            serialReadRunning = true;
+            serialReadThread = new System.Threading.Thread(() =>
+            {
+                byte[] buf = new byte[4096];
+                while (serialReadRunning && TncPortConnected && !plutoSdrConnected && TncPort != null && TncPort.IsOpen)
+                {
+                    try
+                    {
+                        int n = TncPort.Read(buf, 0, buf.Length);
+                        if (n > 0)
+                        {
+                            byte[] actual = new byte[n];
+                            Buffer.BlockCopy(buf, 0, actual, 0, n);
+                            ProcessSerialBytes(actual);
+                        }
+                    }
+                    catch (TimeoutException) { }
+                    catch (Exception)
+                    {
+                        if (!serialReadRunning) break;
+                        System.Threading.Thread.Sleep(50);
+                    }
+                }
+            });
+            serialReadThread.IsBackground = true;
+            serialReadThread.Start();
+        }
+
+        private void StopSerialReaderThread()
+        {
+            serialReadRunning = false;
+            try
+            {
+                if (serialReadThread != null && serialReadThread.IsAlive)
+                {
+                    serialReadThread.Join(300);
+                }
+            }
+            catch { }
+            serialReadThread = null;
+        }
+
         private void SerialPollTimer_Tick(object sender, EventArgs e)
         {
-            if (plutoSdrConnected || !TncPortConnected || TncPort == null || !TncPort.IsOpen || isPollingSerial)
+            if (serialReadRunning || plutoSdrConnected || !TncPortConnected || TncPort == null || !TncPort.IsOpen || isPollingSerial)
             {
                 return;
             }
@@ -1875,7 +1925,7 @@ namespace OpenBirdsOperation
 
                 if (this.RxDataTextBox.InvokeRequired)
                 {
-                    this.RxDataTextBox.Invoke(add, displayStr);
+                    this.RxDataTextBox.BeginInvoke(add, displayStr);
                 }
                 else
                 {
@@ -1887,7 +1937,7 @@ namespace OpenBirdsOperation
                     string rawText = Encoding.UTF8.GetString(SerialGetData);
                     if (this.InvokeRequired)
                     {
-                        this.Invoke((MethodInvoker)delegate {
+                        this.BeginInvoke((MethodInvoker)delegate {
                             FeedCwSerialChunk(rawText);
                         });
                     }
@@ -4250,6 +4300,7 @@ namespace OpenBirdsOperation
                         return;
                     }
 
+                    StopSerialReaderThread();
                     TncPort.Close();
                     TncPortConnected = false;
                     TransmitButton.Enabled = false;
@@ -4277,9 +4328,12 @@ namespace OpenBirdsOperation
                         TncPort.Handshake = Handshake.None;
                         System.Diagnostics.Trace.WriteLine("Connect STM32WL55 / ADDNICS TNC @ 115200");
                     }
+                    TncPort.ReadTimeout = 100;
+                    TncPort.WriteTimeout = 1000;
                     TncPort.Open();
                     try { TncPort.DiscardInBuffer(); } catch { }
                     TncPortConnected = true;
+                    StartSerialReaderThread();
                     TransmitButton.Enabled = true;
                     TncPortComboBox.Enabled = false;
                     TncBaudComboBox.Enabled = false;
