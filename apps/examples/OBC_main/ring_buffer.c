@@ -227,10 +227,12 @@ static int storage_open_append_aligned_locked(const struct storage_part_desc_s *
   g_active_fd = open(p->file_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
   if (g_active_fd < 0)
     {
+      int err = errno;
       printf("[STORAGE] ERROR: open(%s, APPEND) failed (errno=%d) - preserving existing data\n",
-             p->file_path, errno);
+             p->file_path, err);
       storage_close_and_unmount_locked();
-      return -errno;
+      obc_trigger_wdt_reset("open failed while storing");
+      return -err;
     }
 
   /* Defer writing the 128-byte zero-pad until the first real data byte arrives
@@ -323,6 +325,7 @@ static void storage_write_item_locked(const struct storage_item_s *item)
           printf("[STORAGE] ERROR: open(%s, APPEND) failed (errno=%d) - preserving existing data\n",
                  p->file_path, errno);
           storage_close_and_unmount_locked();
+          obc_trigger_wdt_reset("open failed while storing");
           return;
         }
     }
@@ -382,6 +385,8 @@ static void storage_write_item_locked(const struct storage_item_s *item)
                       continue;
                     }
                 }
+              storage_close_and_unmount_locked();
+              obc_trigger_wdt_reset("write failed while storing");
               break;
             }
           if (w == 0)
