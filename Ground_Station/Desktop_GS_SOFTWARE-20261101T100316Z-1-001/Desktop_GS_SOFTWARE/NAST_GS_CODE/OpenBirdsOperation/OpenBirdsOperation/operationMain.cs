@@ -1097,10 +1097,6 @@ namespace OpenBirdsOperation
                         {
                             uplinkCommand = "HK1";
                         }
-                        else if (cleanHex == "53 01 1D D2 F2 00 F2 00 00 00 00 00 01")
-                        {
-                            uplinkCommand = "HK2";
-                        }
                         else if (cleanHex == "53 01 1D D1 F5 00 00 00 00 00 00 00 01" ||
                                  cleanHex == "53 01 1D D1 F5 00 00 00 00 00 00 00 00")
                         {
@@ -1558,25 +1554,32 @@ namespace OpenBirdsOperation
                         TncPort.Handshake = Handshake.None;
                         System.Diagnostics.Trace.WriteLine("Connect STM32WL55 / ADDNICS TNC @ 115200");
                     }
+                    TncPort.ReadTimeout = 500;
+                    TncPort.WriteTimeout = 1000;
                     TncPort.Open();
                     try { TncPort.DiscardInBuffer(); } catch { }
+                    TELEMETRY_FLAG = true;
+                    DIGIPEATER_FLAG = false;
+                    TncPortConnected = false; // prevent FmdRadioButton_CheckedChanged from auto-TXing on connect
+                    FmdRadioButton.Checked = true;
+                    FmdRadioButton.Enabled = true; // Telemetry
+                    CwRadioButton.Enabled = true;  // Digipeater
                     TncPortConnected = true;
                     TransmitButton.Enabled = true;
                     TncPortComboBox.Enabled = false;
                     TncBaudComboBox.Enabled = false;
                     TncConnectButton.Text = "DisConnect";
 
-                    FmdRadioButton.Checked = true;
-                    FmdRadioButton.Enabled = true; // Telemetry
-                    CwRadioButton.Enabled = true;  // Digipeater
-
                     if (baud == 115200)
                     {
                         try
                         {
                             TncPort.Write("\r\n");
+                            System.Threading.Thread.Sleep(40);
                             TncPort.Write("PA HP\r\n");
+                            System.Threading.Thread.Sleep(40);
                             TncPort.Write("PWR 22\r\n");
+                            System.Threading.Thread.Sleep(40);
                             TncPort.Write("STATUS\r\n");
                         }
                         catch { }
