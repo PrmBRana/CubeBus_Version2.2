@@ -4055,9 +4055,14 @@ static bool stream_raw_partition_from_flash(const struct flash_part_desc_s *part
   int fd = open(part->file_path, O_RDONLY);
   if (fd < 0)
     {
+      int err = errno;
       printf("[OBC_MAIN] [FLASH PART %s] No data file %s (errno=%d)\n",
-             part->name, part->file_path, errno);
-      umount(part->mnt_path);
+             part->name, part->file_path, err);
+      obc_umount_checked(part->mnt_path);
+      if (err == ENOMEM)
+        {
+          obc_trigger_wdt_reset("open ENOMEM while reading partition");
+        }
       return false;
     }
 
@@ -5621,10 +5626,7 @@ static void process_ground_commands(void)
             }
           else if (part != NULL)
             {
-              printf("[OBC_MAIN] LittleFS read via command disabled (%s); use NSH (flash_lfs read <part>)\n",
-                     part->name);
-              (void)stream_raw_partition_from_flash;
-              SHARED_FLASH_REQ->seq = 0;
+              stream_raw_partition_from_flash(part, rel, num_pkts);
               ipcc_m4_send(IPCC_CH_COMMAND);
               return;
             }
