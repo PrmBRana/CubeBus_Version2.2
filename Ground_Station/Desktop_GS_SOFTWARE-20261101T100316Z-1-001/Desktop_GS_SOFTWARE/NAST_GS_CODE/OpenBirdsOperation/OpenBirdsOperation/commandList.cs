@@ -307,6 +307,11 @@ namespace OpenBirdsOperation
             AddCommandRow(dataGridView1, "53011DD1F80000068000000005", "Download Seek_Pointer (@ 0x06800000 - 5 Pkts)", "OBC");
             AddCommandRow(dataGridView1, "53011DD1F50000000000000001", "Ping Satellite Alive Check (PING -> ALIVE! PONG)", "OBC");
             AddCommandRow(dataGridView1, "5304CC5EBD0000000000000000", "Run Camera Mission (Instant)", "Camera");
+            AddCommandRow(dataGridView1, "5309CC5EBD0000000000000000", "Run Camera Mission VGA (0xCE -> ADCS -> CAM)", "Camera");
+            AddCommandRow(dataGridView1, "530ACC5EBD0000000000000000", "Run Camera Mission QVGA (0xCA -> ADCS -> CAM)", "Camera");
+            AddCommandRow(dataGridView1, "53041ED3F30000000000000000", "Delete Cam Stored Data in Camera Payload (0xCD)", "Camera");
+            AddCommandRow(dataGridView1, "53041DD3F20000000000000000", "Fetch Camera Logs from Camera Payload (0xCB)", "Camera");
+            AddCommandRow(dataGridView1, "53041DD3F30000000000000000", "Fetch Pair of Cam Images from Camera (CC <idx> 00)", "Camera");
             AddCommandRow(dataGridView1, "5303CC5EBD0000000000000000", "Run ADCS Mode 1 (Gyro+Mag only)", "ADCS");
             AddCommandRow(dataGridView1, "5306CC5EBD0000000000000000", "Run ADCS Mode 2 (Detumbling EKF B-dot + 2 MTQ)", "ADCS");
             AddCommandRow(dataGridView1, "5305CC5EBD0000000000000000", "Run EPDM-1min Mission", "EPDM");
@@ -317,6 +322,7 @@ namespace OpenBirdsOperation
             AddCommandRow(dataGridView1, "5301DEEFAA0000000000000000", "Antenna Deployment (3x/24h -> 3x8s Burn PA8+PA15)", "OBC");
             AddCommandRow(dataGridView1, "5301DEEFAB0000000000000000", "Reset Antenna Deployment Flag (Both Flashes -> 0)", "OBC");
             AddCommandRow(dataGridView1, "5301DEEFAC0000000000000000", "Set Antenna Deployment Flag (Both Flashes -> 1)", "OBC");
+            AddCommandRow(dataGridView1, "5301DFFE520000000000000000", "Satellite Reset (OBC + M0+)", "OBC");
             AddCommandRow(dataGridView1, "5301FFBECC0000000000000000", "Clear FM-1 (HK_1 & HK_2)", "OBC");
             AddCommandRow(dataGridView1, "5301FFBEDD0000000000000000", "Clear FM-1 (CAM RGB & CAM NIR)", "OBC");
             AddCommandRow(dataGridView1, "53011ED2FC0000000000000000", "ERASE External Flash FM-1 (All Partitions)", "OBC");
@@ -383,11 +389,17 @@ namespace OpenBirdsOperation
             AddCommandRow(dataGridView1, "53011DD2F60000058000000045", "Camera NIR Data Downlink from Flash (0x05800000, 69 Pkts)", "Camera");
             AddCommandRow(dataGridView1, "53011DD1F50000000000000001", "Ping Satellite Alive Check (PING -> ALIVE! PONG)", "OBC");
             AddCommandRow(dataGridView1, "5304CC5EBD0000000000000000", "Run Camera Mission (Instant)", "Camera");
+            AddCommandRow(dataGridView1, "5309CC5EBD0000000000000000", "Run Camera Mission VGA (0xCE -> ADCS -> CAM)", "Camera");
+            AddCommandRow(dataGridView1, "530ACC5EBD0000000000000000", "Run Camera Mission QVGA (0xCA -> ADCS -> CAM)", "Camera");
+            AddCommandRow(dataGridView1, "53041ED3F30000000000000000", "Delete Cam Stored Data in Camera Payload (0xCD)", "Camera");
+            AddCommandRow(dataGridView1, "53041DD3F20000000000000000", "Fetch Camera Logs from Camera Payload (0xCB)", "Camera");
+            AddCommandRow(dataGridView1, "53041DD3F30000000000000000", "Fetch Pair of Cam Images from Camera (CC <idx> 00)", "Camera");
             AddCommandRow(dataGridView1, "5303CC5EBD0000000000000000", "Run ADCS Mission (Instant)", "ADCS");
             AddCommandRow(dataGridView1, "5305CC5EBD0000000000000000", "Run EPDM Mission (Instant)", "EPDM");
             AddCommandRow(dataGridView1, "5301DEEFAA0000000000000000", "Antenna Deployment (Stop All 30m -> 10s Burn PA8+PA15 & Flag=1)", "OBC");
             AddCommandRow(dataGridView1, "5301DEEFAB0000000000000000", "Reset Antenna Deployment Flag (Both Flashes -> 0)", "OBC");
             AddCommandRow(dataGridView1, "5301DEEFAC0000000000000000", "Set Antenna Deployment Flag (Both Flashes -> 1)", "OBC");
+            AddCommandRow(dataGridView1, "5301DFFE520000000000000000", "Satellite Reset (OBC + M0+)", "OBC");
             AddCommandRow(dataGridView1, "5303A053CF0000000000000001", "ADCS ON: Run ADCS Mission (Opcode A0 53 CF)", "ADCS");
             AddCommandRow(dataGridView1, "5305ECCFCF0000000000000001", "EPDM ON: Run EPDM Mission (Opcode EC CF CF)", "EPDM");
         }

@@ -577,7 +577,10 @@ namespace OpenBirdsOperation
                     rec.StreamName = mission;
                     int lost = RecordFlashChunkLocked(mission, pktNum1, total, offset, dataLen, status, chunkData, rec.TimestampUtc, rec.RssiDbm, flashSrc, callSign, rec.FullAx25Hex);
                     rec.SeqGapLost = lost;
-                    rec.PayloadText = $"[{flashSrc}] {mission} Pkt {pktNum1}/{total} addr=0x{offset:X8} len={dataLen} status={status}";
+                    string decodedSys = TryDecodeSystemFlashSummary(offset, chunkData);
+                    rec.PayloadText = !string.IsNullOrEmpty(decodedSys)
+                        ? $"[{flashSrc}] {mission} Pkt {pktNum1}/{total} | {decodedSys}"
+                        : $"[{flashSrc}] {mission} Pkt {pktNum1}/{total} addr=0x{offset:X8} len={dataLen} status={status}";
                 }
                 return;
             }
@@ -2903,6 +2906,28 @@ namespace OpenBirdsOperation
         {
             using (var pkg = new ExcelPackage())
             {
+                var seekPkts = packets.Where(p => string.Equals(p.Mission, "SEEK_PTR", StringComparison.OrdinalIgnoreCase) || HasMagicLE(p.RawBytes, 0x5345454Bu)).ToList();
+                var rsvPkts  = packets.Where(p => string.Equals(p.Mission, "RSV_TABLE", StringComparison.OrdinalIgnoreCase) || HasMagicLE(p.RawBytes, 0x52535631u)).ToList();
+                var flagPkts = packets.Where(p => string.Equals(p.Mission, "IMP_FLAGS", StringComparison.OrdinalIgnoreCase) || HasMagicLE(p.RawBytes, 0x53415446u)).ToList();
+                var camLogPkts = packets.Where(p => string.Equals(p.Mission, "CAM_LOG", StringComparison.OrdinalIgnoreCase) || (p.FlashAddr >= 0x06400000UL && p.FlashAddr < 0x06800000UL)).ToList();
+
+                if (flagPkts.Count > 0)
+                {
+                    WriteDecodedImpFlagsSheet(pkg.Workbook.Worksheets.Add("Decoded_Important_Flags"), flagPkts);
+                }
+                if (rsvPkts.Count > 0)
+                {
+                    WriteDecodedRsvTableSheet(pkg.Workbook.Worksheets.Add("Decoded_RSV_Table"), rsvPkts);
+                }
+                if (seekPkts.Count > 0)
+                {
+                    WriteDecodedSeekPtrSheet(pkg.Workbook.Worksheets.Add("Decoded_Seek_Pointer"), seekPkts);
+                }
+                if (camLogPkts.Count > 0)
+                {
+                    WriteDecodedCamLogSheet(pkg.Workbook.Worksheets.Add("Decoded_CAM_LOG"), camLogPkts);
+                }
+
                 var ws = pkg.Workbook.Worksheets.Add("Other_Flash_Packets");
                 WriteFlashPacketsSheet(ws, packets);
 
@@ -2916,6 +2941,262 @@ namespace OpenBirdsOperation
 
                 SavePackageSafe(pkg, path);
             }
+        }
+
+        private static bool HasMagicLE(byte[] data, uint magic)
+        {
+            if (data == null || data.Length < 4) return false;
+            return ReadUInt32LE(data, 0) == magic;
+        }
+
+        private static uint ReadUInt32LE(byte[] data, int off)
+        {
+            return (uint)(data[off] | (data[off + 1] << 8) | (data[off + 2] << 16) | (data[off + 3] << 24));
+        }
+
+        private static ushort ReadUInt16LE(byte[] data, int off)
+        {
+            return (ushort)(data[off] | (data[off + 1] << 8));
+        }
+
+        private static string DecodeRsvMissionName(byte mcuId)
+        {
+            switch (mcuId)
+            {
+                case 0x03: return "ADCS Mode 1 (Gyro+Mag)";
+                case 0x04: return "CAMERA";
+                case 0x05: return "EPDM (1 min)";
+                case 0x06: return "ADCS Mode 2 (MTQ 5 min)";
+                case 0x07: return "EPDM (3 min)";
+                case 0x08: return "EPDM (5 min)";
+                case 0x09: return "CAMERA VGA";
+                case 0x0A: return "CAMERA QVGA";
+                default:   return $"MCU_0x{mcuId:X2}";
+            }
+        }
+
+        private static string DecodeSatStatusBits(uint flags)
+        {
+            var parts = new List<string>();
+            if ((flags & (1u << 0)) != 0) parts.Add("BOOT_OK");
+            if ((flags & (1u << 1)) != 0) parts.Add("WDT_PB8");
+            if ((flags & (1u << 2)) != 0) parts.Add("GLOBAL_RST_24H");
+            if ((flags & (1u << 3)) != 0) parts.Add("INT_FLASH_OK");
+            if ((flags & (1u << 4)) != 0) parts.Add("EXT_FLASH_OK");
+            if ((flags & (1u << 5)) != 0) parts.Add("ANT_DEPLOYED");
+            return parts.Count > 0 ? string.Join(" | ", parts) : "NONE";
+        }
+
+        public static string TryDecodeSystemFlashSummary(ulong addr, byte[] data)
+        {
+            if (data == null || data.Length < 16) return null;
+            uint m0 = ReadUInt32LE(data, 0);
+
+            // 1. Seek Pointer (16B: magic="SEEK", read_index, read_offset, total_entries)
+            if (m0 == 0x5345454Bu || (addr >= 0x06800000UL && addr < 0x06A00000UL))
+            {
+                uint rdIdx = ReadUInt32LE(data, 4);
+                uint rdOff = ReadUInt32LE(data, 8);
+                uint total = ReadUInt32LE(data, 12);
+                uint pending = (total > rdIdx) ? (total - rdIdx) : 0u;
+                return $"SEEK_PTR magic=0x{m0:X8} read_idx={rdIdx} read_off={rdOff} total={total} pending={pending}";
+            }
+
+            // 2. Important Flags (32B: magic="SATF", ver, lifetime_days, boot_cnt, global_rst_cnt, status_flags, ant_deploy_cnt, crc32)
+            if (data.Length >= 32 && (m0 == 0x53415446u || (addr >= 0x07C00000UL && addr < 0x07E00000UL)))
+            {
+                uint ver   = ReadUInt32LE(data, 4);
+                uint days  = ReadUInt32LE(data, 8);
+                uint boots = ReadUInt32LE(data, 12);
+                uint rsts  = ReadUInt32LE(data, 16);
+                uint flgs  = ReadUInt32LE(data, 20);
+                uint antC  = ReadUInt32LE(data, 24);
+                uint crc   = ReadUInt32LE(data, 28);
+                int antFlag = ((flgs & (1u << 5)) != 0) ? 1 : 0;
+                return $"IMP_FLAGS v{ver} days={days} boots={boots} resets24h={rsts} ANT={antFlag} (tries={antC}/3) status=0x{flgs:X2} [{DecodeSatStatusBits(flgs)}] crc=0x{crc:X8}";
+            }
+
+            // 3. Reservation Table (32B per entry, up to 4 per 128B chunk)
+            if (data.Length >= 32 && (m0 == 0x52535631u || (addr >= 0x07A00000UL && addr < 0x07C00000UL)))
+            {
+                var items = new List<string>();
+                for (int off = 0; off + 32 <= data.Length; off += 32)
+                {
+                    if (ReadUInt32LE(data, off) != 0x52535631u) continue;
+                    uint seq   = ReadUInt32LE(data, off + 4);
+                    uint delay = ReadUInt32LE(data, off + 8);
+                    uint tgt   = ReadUInt32LE(data, off + 12);
+                    byte mcu   = data[off + 17];
+                    byte st    = data[off + 29];
+                    ushort bid = ReadUInt16LE(data, off + 30);
+                    string stStr = (st == 1) ? "PENDING" : (st == 2 ? "DONE" : $"0x{st:X2}");
+                    items.Add($"#{seq}({DecodeRsvMissionName(mcu)} +{delay}s tgt=T+{tgt}s {stStr} boot={bid})");
+                }
+                if (items.Count > 0) return "RSV_TABLE: " + string.Join("; ", items);
+            }
+
+            // 4. Camera Log in Hex (0x06400000..0x06800000 or 0xCA 0xD8 SOF / 0xCA 0xD9 EOF)
+            bool hasCamLogSof = (data.Length >= 2 && data[0] == 0xCA && data[1] == 0xD8);
+            if (hasCamLogSof || (addr >= 0x06400000UL && addr < 0x06800000UL))
+            {
+                bool hasEof = false;
+                for (int i = 0; i + 1 < data.Length; i++)
+                {
+                    if (data[i] == 0xCA && data[i + 1] == 0xD9) { hasEof = true; break; }
+                }
+                string markers = (hasCamLogSof ? "SOF(CA D8) " : "") + (hasEof ? "EOF(CA D9) " : "");
+                if (string.IsNullOrEmpty(markers)) markers = "CONT ";
+                return $"CAM_LOG [{markers.Trim()}] len={data.Length}B HEX: {BytesToSpacedHex(data, 0, data.Length)}";
+            }
+            return null;
+        }
+
+        private static void WriteDecodedCamLogSheet(ExcelWorksheet ws, List<FlashChunkRecord> packets)
+        {
+            string[] hdrs = {
+                "SN", "Timestamp (UTC)", "Flash Source", "Packet #", "Flash Addr (Hex)",
+                "Markers", "Len (B)", "CAM_LOG Hex", "ASCII Preview"
+            };
+            for (int c = 0; c < hdrs.Length; c++) ws.Cells[1, c + 1].Value = hdrs[c];
+            StyleHeaderRow(ws, hdrs.Length, Color.FromArgb(88, 28, 135));
+
+            int r = 2;
+            foreach (var p in packets)
+            {
+                if (p.RawBytes == null || p.RawBytes.Length == 0) continue;
+                bool hasSof = p.RawBytes.Length >= 2 && p.RawBytes[0] == 0xCA && p.RawBytes[1] == 0xD8;
+                bool hasEof = false;
+                for (int i = 0; i + 1 < p.RawBytes.Length; i++)
+                {
+                    if (p.RawBytes[i] == 0xCA && p.RawBytes[i + 1] == 0xD9) { hasEof = true; break; }
+                }
+                string markers = ((hasSof ? "SOF(CA D8) " : "") + (hasEof ? "EOF(CA D9)" : "")).Trim();
+                if (string.IsNullOrEmpty(markers)) markers = "CONT";
+                ws.Cells[r, 1].Value = r - 1;
+                ws.Cells[r, 2].Value = p.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss.fff");
+                ws.Cells[r, 3].Value = p.FlashSource ?? "FM-1";
+                ws.Cells[r, 4].Value = p.PktNum;
+                ws.Cells[r, 5].Value = $"0x{p.FlashAddr:X8}";
+                ws.Cells[r, 6].Value = markers;
+                ws.Cells[r, 7].Value = p.RawBytes.Length;
+                ws.Cells[r, 8].Value = BytesToSpacedHex(p.RawBytes, 0, p.RawBytes.Length);
+                ws.Cells[r, 9].Value = BytesToPrintableAscii(p.RawBytes, 0, p.RawBytes.Length);
+                r++;
+            }
+            ApplyBordersAndAutoFit(ws, 90);
+        }
+
+        private static void WriteDecodedSeekPtrSheet(ExcelWorksheet ws, List<FlashChunkRecord> packets)
+        {
+            string[] hdrs = {
+                "SN", "Timestamp (UTC)", "Flash Source", "Packet #", "Flash Addr (Hex)",
+                "Magic", "Read Index", "Read Offset (B)", "Total Entries", "Pending Count", "Raw Hex (16B)"
+            };
+            for (int c = 0; c < hdrs.Length; c++) ws.Cells[1, c + 1].Value = hdrs[c];
+            StyleHeaderRow(ws, hdrs.Length, Color.FromArgb(30, 64, 175));
+
+            int r = 2;
+            foreach (var p in packets)
+            {
+                if (p.RawBytes == null || p.RawBytes.Length < 16) continue;
+                uint m0    = ReadUInt32LE(p.RawBytes, 0);
+                uint rdIdx = ReadUInt32LE(p.RawBytes, 4);
+                uint rdOff = ReadUInt32LE(p.RawBytes, 8);
+                uint total = ReadUInt32LE(p.RawBytes, 12);
+                ws.Cells[r, 1].Value = r - 1;
+                ws.Cells[r, 2].Value = p.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss.fff");
+                ws.Cells[r, 3].Value = p.FlashSource ?? "FM-1";
+                ws.Cells[r, 4].Value = p.PktNum;
+                ws.Cells[r, 5].Value = $"0x{p.FlashAddr:X8}";
+                ws.Cells[r, 6].Value = (m0 == 0x5345454Bu) ? "SEEK (OK)" : $"0x{m0:X8}";
+                ws.Cells[r, 7].Value = rdIdx;
+                ws.Cells[r, 8].Value = rdOff;
+                ws.Cells[r, 9].Value = total;
+                ws.Cells[r, 10].Value = (total > rdIdx) ? (total - rdIdx) : 0u;
+                ws.Cells[r, 11].Value = BytesToSpacedHex(p.RawBytes, 0, 16);
+                r++;
+            }
+            ApplyBordersAndAutoFit(ws, 60);
+        }
+
+        private static void WriteDecodedRsvTableSheet(ExcelWorksheet ws, List<FlashChunkRecord> packets)
+        {
+            string[] hdrs = {
+                "SN", "Timestamp (UTC)", "Flash Source", "Packet #", "Seq ID (Priority)",
+                "Mission", "Delay (s)", "Target Uptime (s)", "State", "Boot ID", "Command (13B Hex)"
+            };
+            for (int c = 0; c < hdrs.Length; c++) ws.Cells[1, c + 1].Value = hdrs[c];
+            StyleHeaderRow(ws, hdrs.Length, Color.FromArgb(124, 45, 18));
+
+            int r = 2;
+            foreach (var p in packets)
+            {
+                if (p.RawBytes == null || p.RawBytes.Length < 32) continue;
+                for (int off = 0; off + 32 <= p.RawBytes.Length; off += 32)
+                {
+                    if (ReadUInt32LE(p.RawBytes, off) != 0x52535631u) continue;
+                    uint seq   = ReadUInt32LE(p.RawBytes, off + 4);
+                    uint delay = ReadUInt32LE(p.RawBytes, off + 8);
+                    uint tgt   = ReadUInt32LE(p.RawBytes, off + 12);
+                    byte mcu   = p.RawBytes[off + 17];
+                    byte st    = p.RawBytes[off + 29];
+                    ushort bid = ReadUInt16LE(p.RawBytes, off + 30);
+                    ws.Cells[r, 1].Value = r - 1;
+                    ws.Cells[r, 2].Value = p.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss.fff");
+                    ws.Cells[r, 3].Value = p.FlashSource ?? "FM-1";
+                    ws.Cells[r, 4].Value = p.PktNum;
+                    ws.Cells[r, 5].Value = seq;
+                    ws.Cells[r, 6].Value = DecodeRsvMissionName(mcu);
+                    ws.Cells[r, 7].Value = delay;
+                    ws.Cells[r, 8].Value = tgt;
+                    ws.Cells[r, 9].Value = (st == 1) ? "PENDING" : (st == 2 ? "DONE" : $"0x{st:X2}");
+                    ws.Cells[r, 10].Value = bid;
+                    ws.Cells[r, 11].Value = BytesToSpacedHex(p.RawBytes, off + 16, 13);
+                    r++;
+                }
+            }
+            ApplyBordersAndAutoFit(ws, 60);
+        }
+
+        private static void WriteDecodedImpFlagsSheet(ExcelWorksheet ws, List<FlashChunkRecord> packets)
+        {
+            string[] hdrs = {
+                "SN", "Timestamp (UTC)", "Flash Source", "Packet #", "Magic", "Version",
+                "Lifetime Days", "Boot Count", "24h Global Resets", "ANT Deployed",
+                "ANT Deploy Tries", "Status Flags (Hex)", "Decoded Status Bits", "CRC-32 (Hex)"
+            };
+            for (int c = 0; c < hdrs.Length; c++) ws.Cells[1, c + 1].Value = hdrs[c];
+            StyleHeaderRow(ws, hdrs.Length, Color.FromArgb(6, 95, 70));
+
+            int r = 2;
+            foreach (var p in packets)
+            {
+                if (p.RawBytes == null || p.RawBytes.Length < 32) continue;
+                uint m0    = ReadUInt32LE(p.RawBytes, 0);
+                uint ver   = ReadUInt32LE(p.RawBytes, 4);
+                uint days  = ReadUInt32LE(p.RawBytes, 8);
+                uint boots = ReadUInt32LE(p.RawBytes, 12);
+                uint rsts  = ReadUInt32LE(p.RawBytes, 16);
+                uint flgs  = ReadUInt32LE(p.RawBytes, 20);
+                uint antC  = ReadUInt32LE(p.RawBytes, 24);
+                uint crc   = ReadUInt32LE(p.RawBytes, 28);
+                ws.Cells[r, 1].Value = r - 1;
+                ws.Cells[r, 2].Value = p.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss.fff");
+                ws.Cells[r, 3].Value = p.FlashSource ?? "FM-1";
+                ws.Cells[r, 4].Value = p.PktNum;
+                ws.Cells[r, 5].Value = (m0 == 0x53415446u) ? "SATF (OK)" : $"0x{m0:X8}";
+                ws.Cells[r, 6].Value = ver;
+                ws.Cells[r, 7].Value = days;
+                ws.Cells[r, 8].Value = boots;
+                ws.Cells[r, 9].Value = rsts;
+                ws.Cells[r, 10].Value = ((flgs & (1u << 5)) != 0) ? 1 : 0;
+                ws.Cells[r, 11].Value = antC;
+                ws.Cells[r, 12].Value = $"0x{flgs:X8}";
+                ws.Cells[r, 13].Value = DecodeSatStatusBits(flgs);
+                ws.Cells[r, 14].Value = $"0x{crc:X8}";
+                r++;
+            }
+            ApplyBordersAndAutoFit(ws, 65);
         }
 
         private static void WriteFlashPacketsSheet(ExcelWorksheet ws, List<FlashChunkRecord> packets)
@@ -3014,7 +3295,11 @@ namespace OpenBirdsOperation
 
         private static string DetermineFlashMission(ulong addr, byte[] data)
         {
+            if (addr >= 0x06800000UL && addr < 0x06A00000UL) return "SEEK_PTR";
             if (addr >= 0x06A00000UL && addr < 0x07200000UL) return "EPDM";
+            if (addr >= 0x07200000UL && addr < 0x07A00000UL) return "DP_M";
+            if (addr >= 0x07A00000UL && addr < 0x07C00000UL) return "RSV_TABLE";
+            if (addr >= 0x07C00000UL && addr < 0x07E00000UL) return "IMP_FLAGS";
             if (addr >= 0x04200000UL && addr < 0x04800000UL) return "ADCS";
             if (addr >= 0x04000000UL && addr < 0x04200000UL) return "ADCS";
             if (addr >= 0x04800000UL && addr < 0x05600000UL) return "CAM_RGB";
@@ -3026,6 +3311,10 @@ namespace OpenBirdsOperation
             // Magic-byte fallback when flash address is 0
             if (data != null && data.Length >= 4)
             {
+                uint m0 = ReadUInt32LE(data, 0);
+                if (m0 == 0x5345454Bu) return "SEEK_PTR";
+                if (m0 == 0x52535631u) return "RSV_TABLE";
+                if (m0 == 0x53415446u) return "IMP_FLAGS";
                 string hex = BitConverter.ToString(data).Replace("-", "");
                 if (hex.Contains("4550444D")) return "EPDM";
                 if (hex.Contains("41444353")) return "ADCS";

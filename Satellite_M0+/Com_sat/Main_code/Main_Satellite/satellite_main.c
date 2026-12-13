@@ -44,8 +44,8 @@ const RadioConfig_t SatelliteProfile = {
 
 #define BURST_PACKET_COUNT      50
 #define TX_TIMEOUT_MS           1000
-/* 50-second command listen window between CW1 and CW2 as requested. */
-#define SAT_LISTEN_DURATION_MS  (50UL * 1000UL)  /* 50 seconds per CW interval */
+/* 90-second command listen window between CW1 and CW2 as requested. */
+#define SAT_LISTEN_DURATION_MS  (90UL * 1000UL)  /* 90 seconds per CW interval */
 #define SAT_CMD_HOLD_TIME_MS    (60UL * 1000UL)  /* 60 seconds minimum hold after command */
 /* Timeout for M4 to send first flash/camera chunk via ring buffer */
 #define SAT_M4_RESPONSE_TIMEOUT_MS  (20000UL)    /* 20 seconds max wait for M4/FM-2 response */
@@ -142,7 +142,7 @@ static inline __attribute__((unused)) bool Sat_Callsign_Char_OK(uint8_t shifted)
  */
 typedef struct {
     bool flash, erase, real_cam, cam_on, cam_download, ping, adcs, epdm, hk, kill_sw;
-    uint8_t ant_cmd; /* 1=DE EF AA (deploy), 2=DE EF AB (reset flag=0), 3=DE EF AC (set flag=1) */
+    uint8_t ant_cmd; /* 1=DE EF AA, 2=DE EF AB, 3=DE EF AC, 4=DF FE 52 (reset) */
     uint8_t dpm_cmd; /* 1=DF AB D1 (enable), 2=FD BA D0 (disable), 3=D1 61 (relay) */
 } SatTcClass_t;
 
@@ -160,9 +160,11 @@ static void Sat_Classify_Telecommand(const uint8_t *p, uint16_t plen, SatTcClass
     (void)count;
 
     memset(c, 0, sizeof(*c));
-    c->real_cam     = (mcu_id == CMD_TYPE_CAMERA && op0 == 0xCC && (op1 == 0x5E || op1 == 0x58) &&
+    bool is_cam_id  = (mcu_id == CMD_TYPE_CAMERA || mcu_id == 0x09U || mcu_id == 0x0AU);
+    c->real_cam     = (is_cam_id && op0 == 0xCC && (op1 == 0x5E || op1 == 0x58) &&
                        (op2 == 0xBD || op2 == 0xBC || op2 == 0xCA)) ||
-                      (mcu_id == CMD_TYPE_CAMERA && op0 == 0xCA);
+                      (is_cam_id && op0 == 0xCA) ||
+                      (mcu_id == CMD_TYPE_CAMERA && op0 == 0x1D && op1 == 0xD3 && (op2 == 0xF2 || op2 == 0xF3));
     c->cam_download = (op0 == 0x1D && op1 == 0xD2 && (op2 == 0xF5 || op2 == 0xF6)) ||
                       (mcu_id == CMD_TYPE_CAMERA && op0 == 0x1D && op1 == 0xD2) ||
                       (op0 == 0xC5 && op1 == 0xE0);
@@ -171,16 +173,18 @@ static void Sat_Classify_Telecommand(const uint8_t *p, uint16_t plen, SatTcClass
     c->erase        = (op0 == 0xFF && op1 == 0xBE && (op2 == 0xCC || op2 == 0xDD || op2 == 0xAA || op2 == 0xBB)) ||
                       (op0 == 0x1E && (op1 == 0xD1 || op1 == 0xD2 || op1 == 0xD3 || op1 == 0xD4)) ||
                       ((op0 == 0x1C || op0 == 0xC9) && op1 == 0xD3);
-    c->flash        = (op0 == 0x1D && op1 == 0xD1 && (op2 == 0xF4 || op2 == 0xF8)) ||
-                      (op0 == 0x1D && op1 == 0xD2 && (op2 == 0xF1 || op2 == 0xF7 || op2 == 0xF8 || op2 == 0xFC)) ||
-                      (op0 == 0x1D && (op1 == 0xD3 || op1 == 0xD4)) ||
-                      (op2 == 0xF8) || (op2 == 0xFC) || (op2 == 0xF1) || (data_id == 0x00F8);
+    c->flash        = !c->real_cam &&
+                      ((op0 == 0x1D && op1 == 0xD1 && (op2 == 0xF4 || op2 == 0xF8)) ||
+                       (op0 == 0x1D && op1 == 0xD2 && (op2 == 0xF1 || op2 == 0xF7 || op2 == 0xF8 || op2 == 0xFC)) ||
+                       (op0 == 0x1D && (op1 == 0xD3 || op1 == 0xD4)) ||
+                       (op2 == 0xF8) || (op2 == 0xFC) || (op2 == 0xF1) || (data_id == 0x00F8));
     c->hk           = (op0 == 0x1D && (op1 == 0xD1 || op1 == 0xD2) && (op2 == 0xF2 || op2 == 0xF3)) ||
                       (data_id == 0x0001 || data_id == 0x0002 || data_id == 0x00F2 || data_id == 0x00F3) ||
                       (mcu_id == CMD_TYPE_HK && op0 == 0x1D && (op2 == 0xF2 || op2 == 0xF3 || op1 == 0xD1) && !c->ping);
     c->adcs         = (mcu_id == 0x03 || mcu_id == 0x06 || (op0 == 0xA0 && op1 == 0x53 && op2 == 0xCF));
     c->epdm         = (mcu_id == 0x05 || (op0 == 0xEC && op1 == 0xCF && op2 == 0xCF));
     c->kill_sw      = (mcu_id == CMD_TYPE_HK && op0 == 0xFF && (op1 == 0xDE || op1 == 0xED) && op2 == 0xCF);
+    if (mcu_id == CMD_TYPE_HK && op0 == 0xDFU && op1 == 0xFEU && op2 == 0x52U) c->ant_cmd = 4;
     if (mcu_id == CMD_TYPE_HK && op0 == 0xDE && op1 == 0xEF) {
         if (op2 == 0xAA) c->ant_cmd = 1;
         else if (op2 == 0xAB) c->ant_cmd = 2;
@@ -617,10 +621,10 @@ int main(void) {
     const SatelliteConfig_t *cfg = Satellite_GetConfig();
 
     uart1_puts("\r\n======================================================================\r\n");
-    uart1_puts("     STM32WL55 AX.25 + G3RUH 3-STATE MISSION EXECUTIVE READY          \r\n");
-    uart1_puts("     FW-ID: SAT-G3RUH-UPLINK8                                         \r\n");
-    uart1_puts("     RX: 435.313 MHz | preamble+sync 93 0B 51 DE | 13B 0x53 trim     \r\n");
-    uart1_puts("     CYCLE: CW1 -> LISTEN -> CW2 -> LISTEN                            \r\n");
+    uart1_puts(" STM32WL55 AX.25 + G3RUH 3-STATE MISSION EXECUTIVE READY\r\n");
+    uart1_puts(" FW-ID: SAT-G3RUH-UPLINK8\r\n");
+    uart1_puts(" RX: 435.313 MHz | preamble+sync 93 0B 51 DE | 13B 0x53 trim\r\n");
+    uart1_puts(" CYCLE: CW1 -> LISTEN -> CW2 -> LISTEN\r\n");
     uart1_puts("======================================================================\r\n");
 
     RadioEvents_t events = {
@@ -1373,7 +1377,8 @@ int main(void) {
                                 m4_ack_already_handled = true;
                             }
                         } else if (ant_cmd != 0) {
-                            uart1_printf("\r\n>>> [M0+] ANT CMD (0x%02X) -> M4 <<<\r\n", op2);
+                            uart1_printf("\r\n>>> [M0+] %s (0x%02X) -> M4 <<<\r\n",
+                                         (ant_cmd == 4) ? "SAT RESET" : "ANT CMD", op2);
                             Satellite_Send_Ack_Accepted(SAT_MISSION_HK);
                             Satellite_GMSK_Release();
                             SHARED_FLASH_REQ->seq = 0;
@@ -1393,8 +1398,8 @@ int main(void) {
                                 Satellite_Drain_Telemetry(b1_data, b2_data);
                                 if (m4_done && SHARED_FLASH_REQ->seq == 1) {
                                     Satellite_Send_Ack_Completed(SAT_MISSION_HK);
-                                    if (ant_cmd == 1) {
-                                        /* Stay RF-silent while M4 resets into 30-min deploy hold */
+                                    if (ant_cmd == 1 || ant_cmd == 4) {
+                                        /* Stay RF-silent while M4 resets */
                                         Satellite_GMSK_Release();
                                         CPU2_Delay_Ms(3000);
                                     }

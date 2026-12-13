@@ -88,6 +88,7 @@ storage_part_t storage_get_active_part(void);
 void   storage_reset_last_final_stats(storage_part_t part);
 size_t storage_get_last_final_written(storage_part_t part);
 long   storage_get_last_final_filesize(storage_part_t part);
+void   obc_trigger_wdt_reset(const char *reason);
 
 /* ========================================================================= */
 /* Legacy Camera / Telemetry Compatibility Definitions                       */

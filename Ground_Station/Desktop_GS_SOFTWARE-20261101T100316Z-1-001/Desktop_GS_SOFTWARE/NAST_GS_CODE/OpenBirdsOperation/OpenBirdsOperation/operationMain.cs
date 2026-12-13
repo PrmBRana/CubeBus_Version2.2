@@ -91,15 +91,17 @@ namespace OpenBirdsOperation
             Tuple.Create("Custom", 0xFFFFFFFFu, 0u),
             Tuple.Create("HK_1 (00000000)", 0x00000000u, 32u * 1024u * 1024u),
             Tuple.Create("HK_2 (02000000)", 0x02000000u, 32u * 1024u * 1024u),
-            Tuple.Create("ADCS (04000000)", 0x04000000u,  8u * 1024u * 1024u),
-            Tuple.Create("CAM_RGB (04800000)", 0x04800000u, 16u * 1024u * 1024u),
-            Tuple.Create("CAM_NIR (05800000)", 0x05800000u, 16u * 1024u * 1024u),
-            Tuple.Create("EPDM (06800000)", 0x06800000u,  8u * 1024u * 1024u),
-            Tuple.Create("DP_M (07000000)", 0x07000000u,  8u * 1024u * 1024u),
-            Tuple.Create("RSV (07800000)",  0x07800000u,  2u * 1024u * 1024u),
-            Tuple.Create("Flags (07A00000)",0x07A00000u,  2u * 1024u * 1024u),
-            Tuple.Create("Size (07C00000)", 0x07C00000u,  2u * 1024u * 1024u),
-            Tuple.Create("Seek (07E00000)", 0x07E00000u,  2u * 1024u * 1024u)
+            Tuple.Create("ADCS (04000000)", 0x04000000u,  2u * 1024u * 1024u),
+            Tuple.Create("ADCS_MTQ (04200000)", 0x04200000u,  6u * 1024u * 1024u),
+            Tuple.Create("CAM_RGB (04800000)", 0x04800000u, 14u * 1024u * 1024u),
+            Tuple.Create("CAM_NIR (05600000)", 0x05600000u, 14u * 1024u * 1024u),
+            Tuple.Create("CAM_LOG (06400000)", 0x06400000u,  4u * 1024u * 1024u),
+            Tuple.Create("Seek_Ptr (06800000)", 0x06800000u,  2u * 1024u * 1024u),
+            Tuple.Create("EPDM (06A00000)", 0x06A00000u,  8u * 1024u * 1024u),
+            Tuple.Create("DP_M (07200000)", 0x07200000u,  8u * 1024u * 1024u),
+            Tuple.Create("RSV (07A00000)",  0x07A00000u,  2u * 1024u * 1024u),
+            Tuple.Create("Flags (07C00000)",0x07C00000u,  2u * 1024u * 1024u),
+            Tuple.Create("Size (07E00000)", 0x07E00000u,  2u * 1024u * 1024u)
         };
 
         public static uint ComputeStartAddressFromSkip(uint baseAddr, uint skipPackets)
@@ -2927,15 +2929,17 @@ namespace OpenBirdsOperation
         {
             if (addr < 0x02000000UL) return "HK_1";
             if (addr < 0x04000000UL) return "HK_2";
-            if (addr < 0x04800000UL) return "ADCS";
-            if (addr < 0x05800000UL) return "CAM_RGB";
-            if (addr < 0x06800000UL) return "CAM_NIR";
-            if (addr < 0x07000000UL) return "EPDM";
-            if (addr < 0x07800000UL) return "DP_M";
-            if (addr < 0x07A00000UL) return "RSV_Table";
-            if (addr < 0x07C00000UL) return "Imp_Flags";
-            if (addr < 0x07E00000UL) return "Part_Size";
-            if (addr < 0x08000000UL) return "Seek_Ptr";
+            if (addr < 0x04200000UL) return "ADCS";
+            if (addr < 0x04800000UL) return "ADCS_MTQ";
+            if (addr < 0x05600000UL) return "CAM_RGB";
+            if (addr < 0x06400000UL) return "CAM_NIR";
+            if (addr < 0x06800000UL) return "CAM_LOG";
+            if (addr < 0x06A00000UL) return "Seek_Ptr";
+            if (addr < 0x07200000UL) return "EPDM";
+            if (addr < 0x07A00000UL) return "DP_M";
+            if (addr < 0x07C00000UL) return "RSV_Table";
+            if (addr < 0x07E00000UL) return "Imp_Flags";
+            if (addr < 0x08000000UL) return "Part_Size";
             return "FLASH";
         }
 
@@ -3222,7 +3226,7 @@ namespace OpenBirdsOperation
 
             // Detect EPDM / ADCS flash chunks
             bool isFlashHexLine = line.IndexOf("[FLASH-HEX]", StringComparison.OrdinalIgnoreCase) >= 0;
-            bool isEpdmAddr = (lastFlashAddr >= 0x06800000UL && lastFlashAddr < 0x07000000UL);
+            bool isEpdmAddr = (lastFlashAddr >= 0x06A00000UL && lastFlashAddr < 0x07200000UL);
             bool hasEpdmMagic = isFlashHexLine &&
                                 (line.IndexOf("45 50 44 4D", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                  line.IndexOf("4550444D", StringComparison.OrdinalIgnoreCase) >= 0);
@@ -3230,6 +3234,27 @@ namespace OpenBirdsOperation
             bool hasAdcsMagic = isFlashHexLine &&
                                 (line.IndexOf("41 44 43 53", StringComparison.OrdinalIgnoreCase) >= 0 ||
                                  line.IndexOf("41444353", StringComparison.OrdinalIgnoreCase) >= 0);
+
+            if (isFlashHexLine && !plutoSdrConnected)
+            {
+                try
+                {
+                    int hIdx = line.IndexOf("[FLASH-HEX]", StringComparison.OrdinalIgnoreCase) + "[FLASH-HEX]".Length;
+                    string hexStr = line.Substring(hIdx).Replace(" ", "").Trim();
+                    if (hexStr.Length >= 32 && (hexStr.Length % 2) == 0)
+                    {
+                        byte[] raw = new byte[hexStr.Length / 2];
+                        for (int bi = 0; bi < raw.Length; bi++)
+                            raw[bi] = Convert.ToByte(hexStr.Substring(bi * 2, 2), 16);
+                        string sysDec = GsExcelLogger.TryDecodeSystemFlashSummary(lastFlashAddr, raw);
+                        if (!string.IsNullOrEmpty(sysDec))
+                        {
+                            this.RxDataTextBox.AppendText($"[DECODED] {sysDec}\n");
+                        }
+                    }
+                }
+                catch { }
+            }
 
             if (isFlashHexLine && (isEpdmAddr || hasEpdmMagic))
             {
@@ -3255,7 +3280,7 @@ namespace OpenBirdsOperation
                     }
                 }
             }
-            else if (isFlashHexLine && (lastFlashAddr >= 0x04800000UL && lastFlashAddr < 0x06800000UL))
+            else if (isFlashHexLine && (lastFlashAddr >= 0x04800000UL && lastFlashAddr < 0x06400000UL))
             {
                 // CAM_RGB / CAM_NIR flash download — do not pollute HK history
                 if (!IsNullOrBlankPayloadHex(line))

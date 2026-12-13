@@ -241,6 +241,10 @@ static inline void stm32wl5_ext_wdt_kick(void)
 #define M0_HB_MAGIC_VAL         0x4D304842UL /* "M0HB" */
 #define M0_HB_STALL_TICKS       60U          /* 60 x 500 ms = 30 s stall threshold */
 
+/* Shared SRAM2 flag to request immediate WDT reset from OBC_main */
+#define OBC_WDT_RST_MAGIC_ADDR  0x20008048UL
+#define OBC_WDT_RST_MAGIC_VAL   0x57445452UL /* "WDTR" */
+
 static int stm32wl5_ext_wdt_task(int argc, char *argv[])
 {
   uint32_t last_hb = 0;
@@ -251,6 +255,14 @@ static int stm32wl5_ext_wdt_task(int argc, char *argv[])
 
   while (1)
     {
+      if (getreg32(OBC_WDT_RST_MAGIC_ADDR) == OBC_WDT_RST_MAGIC_VAL)
+        {
+          syslog(LOG_ERR,
+                 "[WDT] Recovery reset requested! Stopping PB8 kick for WDT reset...\n");
+          nxsig_usleep(3000000); /* Allow external 1.6 s hardware WDT to reset first */
+          up_systemreset();      /* Bench fallback if external WDT IC is unpopulated */
+        }
+
       /* Monitor CPU2 (M0+) liveness once Satellite M0+ firmware has armed its
        * heartbeat magic (ignored on Ground Station boards running gs_m0plus).
        */
@@ -283,10 +295,11 @@ static int stm32wl5_ext_wdt_task(int argc, char *argv[])
 
 void stm32wl5_board_initialize(void)
 {
-  /* Clear CPU2 liveness magic in shared SRAM2 before CPU2 boots */
+  /* Clear CPU2 liveness magic and WDT reset flag in shared SRAM2 before CPU2 boots */
 
   putreg32(0, 0x20008040UL);
   putreg32(0, 0x20008044UL);
+  putreg32(0, 0x20008048UL);
 
   /* External 1.6 s Watchdog WDI (PB8): push-pull output, kick immediately
    * from bootup (edge-triggered: must toggle faster than 1.6 s).

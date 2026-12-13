@@ -19,6 +19,23 @@
 #include <sys/stat.h>
 #include <sys/mount.h>
 #include <nuttx/mutex.h>
+#include <nuttx/arch.h>
+
+#define OBC_WDT_RST_MAGIC_ADDR  0x20008048UL
+#define OBC_WDT_RST_MAGIC_VAL   0x57445452UL /* "WDTR" */
+
+void obc_trigger_wdt_reset(const char *reason)
+{
+  printf("\n[WDT] CRITICAL: %s -> triggering watchdog reset!\n",
+         reason ? reason : "storage fault");
+  fflush(stdout);
+  *(volatile uint32_t *)OBC_WDT_RST_MAGIC_ADDR = OBC_WDT_RST_MAGIC_VAL;
+  for (int i = 0; i < 35; i++)
+    {
+      usleep(100000);
+    }
+  up_systemreset();
+}
 
 /* ========================================================================= */
 /* Partition Table (Matches stm32_boot.c 11 MT25Q MTD Partitions)            */
@@ -106,7 +123,19 @@ static void storage_close_and_unmount_locked(void)
 
   if (g_active_part < STORAGE_PART_COUNT)
     {
-      umount(g_storage_parts[g_active_part].mnt_path);
+      const char *mnt = g_storage_parts[g_active_part].mnt_path;
+      int uret = umount(mnt);
+      if (uret < 0 && errno != ENOENT && errno != EINVAL)
+        {
+          usleep(20000);
+          uret = umount(mnt);
+          if (uret < 0 && errno != ENOENT && errno != EINVAL)
+            {
+              printf("[STORAGE] ERROR: umount(%s) failed (errno=%d) while storing!\n",
+                     mnt, errno);
+              obc_trigger_wdt_reset("unmount failed while storing");
+            }
+        }
       g_active_part = STORAGE_PART_NONE;
       g_active_written = 0;
       g_pending_align128 = false;
@@ -165,11 +194,13 @@ static int storage_mount_locked(uint8_t part)
           struct mallinfo mi = mallinfo();
           printf("[STORAGE] ERROR: mount(%s) ENOMEM (heap free=%d B, largest=%d B)\n",
                  p->dev_path, mi.fordblks, mi.mxordblk);
+          obc_trigger_wdt_reset("mount ENOMEM while storing");
           return -ENOMEM;
         }
 
       printf("[STORAGE] ERROR: mount(%s) autoformat failed (errno=%d) - preserving flash data (no forceformat)\n",
              p->dev_path, last_err);
+      obc_trigger_wdt_reset("mount failed while storing");
       return -last_err;
     }
 

@@ -398,6 +398,26 @@ static bool check_camera_data_available(void);
 
 static void process_ground_commands(void);
 
+static bool adc_data_is_null(const uint16_t *data, size_t nch)
+{
+  bool all_zero = true;
+  bool all_ones = true;
+
+  for (size_t i = 0; i < nch; i++)
+    {
+      if (data[i] != 0U)
+        {
+          all_zero = false;
+        }
+      if (data[i] < 0x0FFFU)
+        {
+          all_ones = false;
+        }
+    }
+
+  return all_zero || all_ones;
+}
+
 static void perform_telemetry_cycle(void);
 
 static void *telemetry_thread(void *arg) __attribute__((unused));
@@ -578,6 +598,13 @@ static void perform_telemetry_cycle(void)
     {
       printf("[OBC_MAIN] ERROR: Failed to read ADC2 (%s), ret=%d\n",
              ADC2_DEVPATH, ret);
+    }
+
+  if ((!adc1_read_ok || adc_data_is_null(adc1_data, ADS7953_CHANNELS)) &&
+      (!adc2_read_ok || adc_data_is_null(adc2_data, ADS7953_CHANNELS)))
+    {
+      printf("[OBC_MAIN] CRITICAL: ADC1 and ADC2 read null data -> triggering WDT reset!\n");
+      obc_trigger_wdt_reset("ADC1 and ADC2 read null data");
     }
 
   /**************************************************************************
@@ -1430,11 +1457,11 @@ static int send_telemetry_to_ringbuffer(
     pack_i16(bat_i * 100.0f);
 
   /* Beacon 2 last two fields:
-   *   flag1 = persistent power-ON / reset counter (from internal + Micron imp_flags)
+   *   flag1 = 24h global reset counter (from internal + Micron imp_flags)
    *   flag2 = antenna deployment flag (0 or 1, from internal + Micron imp_flags)
    */
-  int16_t flag1 = (g_sat_flags.boot_count <= 32767UL)
-                  ? (int16_t)g_sat_flags.boot_count
+  int16_t flag1 = (g_sat_flags.global_reset_cnt <= 32767UL)
+                  ? (int16_t)g_sat_flags.global_reset_cnt
                   : (int16_t)32767;
   int16_t flag2 = ((g_sat_flags.status_flags & SAT_STATUS_ANT_DEPLOYED) != 0UL)
                   ? (int16_t)1
@@ -2084,24 +2111,35 @@ static void lpuart1_pc0_pc1_hw_setup(void)
  *       CAM partition (/mnt/camera/capture_01.raw).
  ****************************************************************************/
 
-static size_t camera_capture_via_lpuart1(void)
+static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
+                                bool expect_logs, bool expect_photos)
 {
-  const int max_photos = 2; /* Capture 2 JPEG images (RGB + NIR, FFD8..FFD9 x2) */
+  const int max_photos = expect_photos ? 2 : 0; /* Capture 2 JPEG images (RGB + NIR, FFD8..FFD9 x2) */
   g_camera_capture_active = true;
   g_cam_rb_drops = 0;
   rb_init();
   storage_reset_last_final_stats(STORAGE_PART_CAM_RGB);
   storage_reset_last_final_stats(STORAGE_PART_CAM_NIR);
+  storage_reset_last_final_stats(STORAGE_PART_CAM_LOG);
 
-  /* Flush any pending HK writes/mounts BEFORE pre-mounting CAM RGB so
+  /* Flush any pending HK writes/mounts BEFORE pre-mounting CAM RGB/LOG so
    * LittleFS mount latency never delays handshake or drops LPUART1 bytes. */
   storage_rb_flush();
-  storage_set_hold_mount(true);
-  int rgb_prep_ret = storage_prepare_partition(STORAGE_PART_CAM_RGB, true, NULL);
-  if (rgb_prep_ret < 0)
+  int rgb_prep_ret = -1;
+  if (expect_photos)
     {
-      printf("[OBC_MAIN] WARNING: Pre-mount CAM_RGB failed (ret=%d) -> will retry on Photo 1 SOI\n",
-             rgb_prep_ret);
+      storage_set_hold_mount(true);
+      rgb_prep_ret = storage_prepare_partition(STORAGE_PART_CAM_RGB, true, NULL);
+      if (rgb_prep_ret < 0)
+        {
+          printf("[OBC_MAIN] WARNING: Pre-mount CAM_RGB failed (ret=%d) -> will retry on Photo 1 SOI\n",
+                 rgb_prep_ret);
+        }
+    }
+  else if (expect_logs)
+    {
+      storage_set_hold_mount(true);
+      storage_prepare_partition(STORAGE_PART_CAM_LOG, true, NULL);
     }
 
   /* 1. First enable PA0 (5V DC/DC) & PA12 (3.3V DC/DC), then trigger PC13 (MSN Board EN) */
@@ -2219,13 +2257,34 @@ static size_t camera_capture_via_lpuart1(void)
       usleep(50000);
       tcflush(fd, TCIOFLUSH);
 
-      /* 3. Send 0xCA (Real Camera) over LPUART1 and enter receiving mode */
-      const uint8_t trigger_byte = 0xCA;
-      write(fd, &trigger_byte, 1);
-      printf("[OBC] Triggered 0xCA (Camera) -> waiting for images...\n");
+      /* 3. Send camera command over LPUART1 and enter receiving mode */
+      write(fd, tx_cmd, tx_len);
+      if (tx_len == 3)
+        {
+          printf("[OBC] Triggered 0x%02X 0x%02X 0x%02X (Camera) -> waiting for data...\n",
+                 tx_cmd[0], tx_cmd[1], tx_cmd[2]);
+        }
+      else
+        {
+          printf("[OBC] Triggered 0x%02X (Camera) -> waiting for data...\n", tx_cmd[0]);
+        }
+
+      if (!expect_logs && !expect_photos)
+        {
+          /* Delete camera payload flash command (0xCD): allow ADCS/CAM to execute */
+          usleep(1000000);
+          close(fd);
+          storage_set_hold_mount(false);
+          storage_rb_flush();
+          obc_msn_power(false);
+          g_camera_capture_active = false;
+          printf("[OBC] Camera payload delete (0x%02X) completed\n", tx_cmd[0]);
+          return 1;
+        }
 
       size_t photo1_len = 0;
       size_t photo2_len = 0;
+      size_t cam_log_len = 0;
       size_t total_lpuart_rx = 0;
       uint32_t lpuart_ore_cnt = 0;
       uint32_t photo1_soi_ms = 0;
@@ -2267,7 +2326,8 @@ static size_t camera_capture_via_lpuart1(void)
 
       bool adcs_nack = false;
 
-      while (current_photo <= max_photos && !adcs_nack)
+      bool cam_log_done = false;
+      while ((expect_photos ? (current_photo <= max_photos) : !cam_log_done) && !adcs_nack)
         {
           uint32_t isr_err = WL55_LPUART1_ISR & 0x0FUL;
           if (isr_err)
@@ -2385,6 +2445,7 @@ static size_t camera_capture_via_lpuart1(void)
                       if (in_cam_log)
                         {
                           write_buf[write_buf_len++] = b;
+                          cam_log_len++;
                           if (write_buf_len >= (CHUNK_SIZE + 2))
                             {
                               push_cam_chunk_to_rb(3, write_buf, CHUNK_SIZE, 0, 0);
@@ -2399,6 +2460,11 @@ static size_t camera_capture_via_lpuart1(void)
                                   flush_cam_write_buf_to_rb(3, write_buf, &write_buf_len, true);
                                   in_cam_log = false;
                                   prev_b = 0;
+                                  if (!expect_photos)
+                                    {
+                                      cam_log_done = true;
+                                      break;
+                                    }
                                   continue;
                                 }
                             }
@@ -2419,7 +2485,7 @@ static size_t camera_capture_via_lpuart1(void)
                             }
                         }
 
-                      if (!in_cam_log && prev_b == 0xCA && b == 0xD8)
+                      if (!in_cam_log && expect_logs && prev_b == 0xCA && b == 0xD8)
                         {
                           in_cam_log = true;
                           cam_log_cad9 = 0;
@@ -2427,13 +2493,14 @@ static size_t camera_capture_via_lpuart1(void)
                           push_cam_chunk_to_rb(3, NULL, 0, 0, 1);
                           write_buf[write_buf_len++] = 0xCA;
                           write_buf[write_buf_len++] = 0xD8;
+                          cam_log_len += 2;
                           prev_b = b;
                           continue;
                         }
 
                       /* Detect SOI: 0xFF followed by 0xD8 (MSN_BUS / camera_MSN2 never send
                        * a single-byte 0xEE NACK, so ignore non-SOI bytes before FFD8). */
-                      if (prev_b == 0xFF && b == 0xD8)
+                      if (expect_photos && prev_b == 0xFF && b == 0xD8)
                         {
                           in_photo = true;
                           seen_eoi = false;
@@ -2649,6 +2716,15 @@ static size_t camera_capture_via_lpuart1(void)
       long flash_sz1 = (rgb_file_sz > 0) ? rgb_file_sz : 0;
       long flash_sz2 = (nir_file_sz > 0) ? nir_file_sz : 0;
 
+      if (!expect_photos)
+        {
+          if (in_cam_log && write_buf_len > 0)
+            {
+              flush_cam_write_buf_to_rb(3, write_buf, &write_buf_len, true);
+            }
+          return cam_log_len;
+        }
+
       if ((photo1_len >= 4 || photo2_len >= 4) &&
           rgb_written == 0 && nir_written == 0)
         {
@@ -2683,6 +2759,68 @@ static size_t camera_capture_via_lpuart1(void)
   printf("[OBC_MAIN] [CAMERA LPUART1] UART open failed, cannot capture camera photo.\n");
   g_camera_capture_active = false;
   return 0;
+}
+
+static bool is_camera_mission_cmd(const uint8_t *cmd13)
+{
+  if (cmd13 == NULL)
+    {
+      return false;
+    }
+  if ((cmd13[1] == CMD_TYPE_CAMERA || cmd13[1] == 0x09U || cmd13[1] == 0x0AU) &&
+      ((cmd13[2] == 0xCC &&
+        (cmd13[4] == 0xBD || cmd13[4] == 0xBC || cmd13[4] == 0xCA)) ||
+       cmd13[2] == 0xCA))
+    {
+      return true;
+    }
+  if (cmd13[1] == CMD_TYPE_CAMERA && cmd13[2] == 0x1DU && cmd13[3] == 0xD3U &&
+      (cmd13[4] == 0xF2U || cmd13[4] == 0xF3U))
+    {
+      return true;
+    }
+  if (cmd13[1] == CMD_TYPE_CAMERA && cmd13[2] == 0x1EU && cmd13[3] == 0xD3U &&
+      cmd13[4] == 0xF3U)
+    {
+      return true;
+    }
+  return false;
+}
+
+static size_t camera_capture_for_cmd(const uint8_t *cmd13)
+{
+  if (cmd13 != NULL && cmd13[1] == 0x09U)
+    {
+      const uint8_t ce = 0xCEU;
+      printf("[OBC] Camera VGA mission -> sending 0xCE\n");
+      return camera_lpuart1_op(&ce, 1, true, true);
+    }
+  if (cmd13 != NULL && cmd13[1] == CMD_TYPE_CAMERA &&
+      cmd13[2] == 0x1EU && cmd13[3] == 0xD3U && cmd13[4] == 0xF3U)
+    {
+      const uint8_t cd = 0xCDU;
+      printf("[OBC] Camera delete payload -> sending 0xCD\n");
+      return camera_lpuart1_op(&cd, 1, false, false);
+    }
+  if (cmd13 != NULL && cmd13[1] == CMD_TYPE_CAMERA &&
+      cmd13[2] == 0x1DU && cmd13[3] == 0xD3U && cmd13[4] == 0xF2U)
+    {
+      const uint8_t cb = 0xCBU;
+      printf("[OBC] Camera fetch logs -> sending 0xCB\n");
+      return camera_lpuart1_op(&cb, 1, true, false);
+    }
+  if (cmd13 != NULL && cmd13[1] == CMD_TYPE_CAMERA &&
+      cmd13[2] == 0x1DU && cmd13[3] == 0xD3U && cmd13[4] == 0xF3U)
+    {
+      uint8_t cc_cmd[3] = { 0xCCU, cmd13[12], 0x00U };
+      printf("[OBC] Camera fetch stored pair #%u -> sending CC %02X 00\n",
+             (unsigned)cmd13[12], cc_cmd[1]);
+      return camera_lpuart1_op(cc_cmd, 3, true, true);
+    }
+
+  const uint8_t ca = 0xCAU;
+  printf("[OBC] Camera QVGA mission -> sending 0xCA\n");
+  return camera_lpuart1_op(&ca, 1, true, true);
 }
 
 /****************************************************************************
@@ -2743,6 +2881,23 @@ static const struct flash_part_desc_s g_flash_parts[] =
   { "Part_Size",   "/dev/part_size", "/mnt/part_size", "/mnt/part_size/size.bin",     FLASH_PART_FSIZE_ADDR,    FLASH_PART_FSIZE_SIZE    },
 };
 
+static int obc_umount_checked(const char *mnt)
+{
+  int uret = umount(mnt);
+  if (uret < 0 && errno != ENOENT && errno != EINVAL)
+    {
+      usleep(20000);
+      uret = umount(mnt);
+      if (uret < 0 && errno != ENOENT && errno != EINVAL)
+        {
+          printf("[OBC_MAIN] ERROR: umount(%s) failed (errno=%d)\n", mnt, errno);
+          obc_trigger_wdt_reset("unmount failed while reading/storing");
+          return -errno;
+        }
+    }
+  return 0;
+}
+
 static int ensure_named_partition_mounted(const char *dev, const char *mnt)
 {
   struct stat st;
@@ -2775,10 +2930,12 @@ static int ensure_named_partition_mounted(const char *dev, const char *mnt)
       if (err == ENOMEM)
         {
           printf("[OBC_MAIN] ERROR: mount(%s -> %s) out of memory (ENOMEM)\n", dev, mnt);
+          obc_trigger_wdt_reset("mount ENOMEM while reading/storing");
           return -ENOMEM;
         }
       printf("[OBC_MAIN] ERROR: mount(%s -> %s) failed (errno=%d) - preserving flash data (no forceformat)\n",
              dev, mnt, err);
+      obc_trigger_wdt_reset("mount failed while reading/storing");
       return -err;
     }
   return 0;
@@ -3185,8 +3342,8 @@ static void ant_wait_seconds(uint32_t total_sec, uint32_t log_every_sec,
 
 static void obc_ant_push_beacon2_flag(void)
 {
-  int16_t flag1 = (g_sat_flags.boot_count <= 32767UL)
-                  ? (int16_t)g_sat_flags.boot_count
+  int16_t flag1 = (g_sat_flags.global_reset_cnt <= 32767UL)
+                  ? (int16_t)g_sat_flags.global_reset_cnt
                   : (int16_t)32767;
   int16_t flag2 = ((g_sat_flags.status_flags & SAT_STATUS_ANT_DEPLOYED) != 0UL)
                   ? (int16_t)1
@@ -4315,15 +4472,12 @@ static bool rsv_enqueue_command(const uint8_t *cmd13, uint32_t delay_sec)
 static bool rsv_execute_mission_cmd(const uint8_t *cmd13, bool send_ipcc_ack)
 {
   bool ok = false;
-  bool is_real_cam_cap = (cmd13[1] == CMD_TYPE_CAMERA &&
-                          ((cmd13[2] == 0xCC &&
-                            (cmd13[4] == 0xBD || cmd13[4] == 0xBC || cmd13[4] == 0xCA)) ||
-                           cmd13[2] == 0xCA));
+  bool is_real_cam_cap = is_camera_mission_cmd(cmd13);
 
   if (is_real_cam_cap)
     {
-      printf("[OBC] Command: CAMERA CAPTURE\n");
-      size_t cap_len = camera_capture_via_lpuart1();
+      printf("[OBC] Command: CAMERA MISSION\n");
+      size_t cap_len = camera_capture_for_cmd(cmd13);
       ok = (cap_len > 0);
       if (send_ipcc_ack)
         {
@@ -5189,7 +5343,7 @@ static bool stream_real_camera_image_from_flash(uint32_t start_addr,
         {
           close(cam_fd);
         }
-      umount(cam_mnt);
+      obc_umount_checked(cam_mnt);
       return false;
     }
 
@@ -5271,7 +5425,7 @@ static bool stream_real_camera_image_from_flash(uint32_t start_addr,
     {
       close(cam_fd);
     }
-  umount(cam_mnt);
+  obc_umount_checked(cam_mnt);
 
   printf("[OBC_MAIN] >>> [CAMERA FLASH IPC] ALL %u CHUNKS STREAMED TO M0+ <<<\n\n",
          (unsigned)num_chunks);
@@ -5337,7 +5491,7 @@ static bool stream_hk_from_flash(uint32_t start_addr, uint16_t num_pkts)
         {
           close(fd);
         }
-      umount(hk_mnt);
+      obc_umount_checked(hk_mnt);
       return false;
     }
 
@@ -5413,7 +5567,7 @@ static bool stream_hk_from_flash(uint32_t start_addr, uint16_t num_pkts)
     {
       close(fd);
     }
-  umount(hk_mnt);
+  obc_umount_checked(hk_mnt);
 
   if (chunks_sent == 0)
     {
@@ -5567,10 +5721,7 @@ static void process_ground_commands(void)
          *   53 04 CC 5E BD ... (or BC / CA)
          ********************************************************************/
 
-        bool is_real_cam_cap = (rx_cmd.cmd[1] == CMD_TYPE_CAMERA &&
-                                ((rx_cmd.cmd[2] == 0xCC &&
-                                  (rx_cmd.cmd[4] == 0xBD || rx_cmd.cmd[4] == 0xBC || rx_cmd.cmd[4] == 0xCA)) ||
-                                 rx_cmd.cmd[2] == 0xCA));
+        bool is_real_cam_cap = is_camera_mission_cmd(rx_cmd.cmd);
 
         if (is_real_cam_cap)
           {
@@ -5779,6 +5930,28 @@ static void process_ground_commands(void)
               }
             SHARED_FLASH_REQ->seq = 1;
             ipcc_m4_send(IPCC_CH_COMMAND);
+          }
+        else if (rx_cmd.cmd[1] == CMD_TYPE_HK &&
+                 rx_cmd.cmd[2] == 0xDF &&
+                 rx_cmd.cmd[3] == 0xFE &&
+                 rx_cmd.cmd[4] == 0x52)
+          {
+            uint32_t up = ant_uptime_sec();
+            printf("\n[T+%02lu:%02lu] [CMD] SATELLITE RESET (53 01 DF FE 52)\n",
+                   (unsigned long)(up / 60UL), (unsigned long)(up % 60UL));
+            storage_rb_flush();
+            SHARED_FLASH_REQ->seq = 1;
+            ipcc_m4_send(IPCC_CH_COMMAND);
+            fflush(stdout);
+            for (int w = 0; w < 18; w++)
+              {
+                usleep(100000);
+              }
+            up = ant_uptime_sec();
+            printf("[T+%02lu:%02lu] [CMD] Rebooting M4 & M0+ now...\n",
+                   (unsigned long)(up / 60UL), (unsigned long)(up % 60UL));
+            fflush(stdout);
+            up_systemreset();
           }
         else if (rx_cmd.cmd[1] == CMD_TYPE_HK &&
                  (rx_cmd.cmd[2] == 0x1C || rx_cmd.cmd[2] == 0xC9) &&

@@ -238,14 +238,16 @@ namespace OpenBirdsOperation
             "HK_1 (00000000)",
             "HK_2 (02000000)",
             "ADCS (04000000)",
+            "ADCS_MTQ (04200000)",
             "CAM_RGB (04800000)",
-            "CAM_NIR (05800000)",
-            "EPDM (06800000)",
-            "DP_M (07000000)",
-            "RSV (07800000)",
-            "Flags (07A00000)",
-            "Size (07C00000)",
-            "Seek (07E00000)"});
+            "CAM_NIR (05600000)",
+            "CAM_LOG (06400000)",
+            "Seek_Ptr (06800000)",
+            "EPDM (06A00000)",
+            "DP_M (07200000)",
+            "RSV (07A00000)",
+            "Flags (07C00000)",
+            "Size (07E00000)"});
             this.cmbAddrPreset.Location = new System.Drawing.Point(8, 139);
             this.cmbAddrPreset.Name = "cmbAddrPreset";
             this.cmbAddrPreset.Size = new System.Drawing.Size(116, 21);

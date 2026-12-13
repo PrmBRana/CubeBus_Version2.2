@@ -741,6 +741,13 @@ namespace OpenBirdsOperation
                     outSb.AppendFormat("{{\"type\":\"FLASH\",\"pkt\":{0},\"total\":{1},\"addr\":{2},\"len\":{3},\"status\":{4}}}\r\n",
                         pktIdx + 1, total, offset, dataLen, status);
                     outSb.AppendFormat("[FLASH-HEX] {0}\r\n", dataSpaced.ToString().TrimEnd());
+                    byte[] rawChunk = new byte[dataLen];
+                    if (dataLen > 0) Buffer.BlockCopy(pl, hdrLen, rawChunk, 0, dataLen);
+                    string sysDec = GsExcelLogger.TryDecodeSystemFlashSummary(offset, rawChunk);
+                    if (!string.IsNullOrEmpty(sysDec))
+                    {
+                        outSb.AppendFormat("[DECODED] {0}\r\n", sysDec);
+                    }
                 }
             }
             else
