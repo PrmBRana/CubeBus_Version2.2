@@ -1848,23 +1848,27 @@ namespace OpenBirdsOperation
                 updateSaveReceiveButton();
 
                 // STM32WL55 GS (115200 baud) and Pluto+ SDR emit UTF-8 text/JSON lines;
-                // only treat as binary KISS when 0xC0 or non-text control bytes appear.
+                // only treat as binary KISS when NOT in 115200 text console mode.
                 bool isTextConsoleMode = plutoSdrConnected || (TncPort != null && TncPort.BaudRate == 115200);
                 bool hasKissOrBinary = false;
-                for (int i = 0; i < SerialGetData.Length; i++)
+                if (!isTextConsoleMode)
                 {
-                    byte b = SerialGetData[i];
-                    if (b == 0xC0 || (b < 0x09) || (b > 0x0D && b < 0x20) || (!isTextConsoleMode && b > 0x7E))
+                    for (int i = 0; i < SerialGetData.Length; i++)
                     {
-                        hasKissOrBinary = true;
-                        break;
+                        byte b = SerialGetData[i];
+                        if (b == 0xC0 || (b < 0x09) || (b > 0x0D && b < 0x20) || b > 0x7E)
+                        {
+                            hasKissOrBinary = true;
+                            break;
+                        }
                     }
                 }
 
                 string displayStr;
                 if (!hasKissOrBinary)
                 {
-                    displayStr = Encoding.UTF8.GetString(SerialGetData).Replace("\r\n", "\n").Replace("\r", "\n");
+                    displayStr = Encoding.UTF8.GetString(SerialGetData).Replace("\0", "").Replace("\r\n", "\n").Replace("\r", "\n");
+                    if (displayStr.Length == 0) return;
                 }
                 else
                 {
@@ -1901,7 +1905,8 @@ namespace OpenBirdsOperation
 
                 try
                 {
-                    string rawText = Encoding.UTF8.GetString(SerialGetData);
+                    string rawText = Encoding.UTF8.GetString(SerialGetData).Replace("\0", "");
+                    if (rawText.Length == 0) return;
                     if (this.InvokeRequired)
                     {
                         this.BeginInvoke((MethodInvoker)delegate {
