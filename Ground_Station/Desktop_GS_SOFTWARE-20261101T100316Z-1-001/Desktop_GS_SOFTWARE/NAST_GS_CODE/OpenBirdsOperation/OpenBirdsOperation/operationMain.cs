@@ -869,10 +869,26 @@ namespace OpenBirdsOperation
                     for (int idx = 0; idx < TncPortComboBox.Items.Count; idx++)
                     {
                         string portName = TncPortComboBox.Items[idx].ToString();
-                        if (portName.IndexOf("ttyACM", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            portName.IndexOf("ttyUSB", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            portName.IndexOf("usbmodem", StringComparison.OrdinalIgnoreCase) >= 0 ||
-                            portName.IndexOf("usbserial", StringComparison.OrdinalIgnoreCase) >= 0)
+                        bool isCandidate = portName.IndexOf("ttyACM", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                           portName.IndexOf("ttyUSB", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                           portName.IndexOf("usbmodem", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                           portName.IndexOf("usbserial", StringComparison.OrdinalIgnoreCase) >= 0;
+                        if (isCandidate && portName.StartsWith("/dev/ttyACM", StringComparison.OrdinalIgnoreCase))
+                        {
+                            // Skip non-STMicroelectronics CDC-ACM ports (e.g. Pluto+ SDR 0456)
+                            try
+                            {
+                                string devName = Path.GetFileName(portName);
+                                string vidPath = $"/sys/class/tty/{devName}/device/../idVendor";
+                                if (File.Exists(vidPath))
+                                {
+                                    string vid = File.ReadAllText(vidPath).Trim().ToLowerInvariant();
+                                    if (vid != "0483") isCandidate = false;
+                                }
+                            }
+                            catch { }
+                        }
+                        if (isCandidate)
                         {
                             TncPortComboBox.SelectedIndex = idx;
                             TncConnectButton_Click(this, EventArgs.Empty);
