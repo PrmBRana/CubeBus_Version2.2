@@ -901,6 +901,9 @@ static uint8_t  jpeg_in_frame          = 0;
 /* JPEG-only forwarding filter */
 static uint8_t  jpeg_stream_active     = 0;
 static uint8_t  jpeg_wait_ff           = 0;
+static uint8_t  cam_log_stream_active  = 0;
+static uint8_t  cam_log_wait_ca        = 0;
+static uint8_t  cam_log_completed      = 0;
 static uint32_t cam_nonimage_bytes     = 0;
 
 /* Debug monitoring */
@@ -2070,6 +2073,9 @@ static void Camera_StartCaptureWithCmd(const uint8_t *cmd, uint8_t len)
 
   jpeg_stream_active      = 0;
   jpeg_wait_ff            = 0;
+  cam_log_stream_active   = 0;
+  cam_log_wait_ca         = 0;
+  cam_log_completed       = 0;
   cam_nonimage_bytes      = 0;
   cam_rx_activity_pending = 0;
   cam_first_byte          = 0;
@@ -2219,8 +2225,9 @@ static void Camera_ForwardOneChunk(void)
   uint8_t  tx_buffer[CAM_TX_CHUNK_SIZE];
   uint16_t read_index    = cam_tail;
   uint16_t head_snapshot = cam_head;
-  uint16_t count         = 0;
-  uint8_t  chunk_hit_eoi = 0;
+  uint16_t count              = 0;
+  uint8_t  chunk_hit_eoi      = 0;
+  uint8_t  chunk_hit_log_eoi  = 0;
   uint8_t  sim_prev      = jpeg_previous_byte;
   uint8_t  sim_prev_ok   = jpeg_previous_valid;
   uint8_t  sim_in_frame  = jpeg_in_frame;
@@ -2251,11 +2258,10 @@ static void Camera_ForwardOneChunk(void)
       else if (s_cam_log_active && sim_prev_ok && sim_prev == 0xCAu && b == 0xD9u)
         {
           s_cam_log_cad9++;
-          if (s_cam_log_cad9 >= 5u)
-            {
-              s_cam_log_active = 0u;
-              msn_backup_open(msn_find_fm2_part(0xD4u, 0xF5u), true);
-            }
+          s_cam_log_active  = 0u;
+          chunk_hit_log_eoi = 1u;
+          msn_backup_open(msn_find_fm2_part(0xD4u, 0xF5u), true);
+          break;
         }
       else if (sim_prev_ok && sim_prev == 0xFFu)
         {
@@ -2321,6 +2327,16 @@ static void Camera_ForwardOneChunk(void)
           cam_next_tx_tick = get_tick_ms() + CAM_INTER_IMAGE_PAUSE_MS;
           Debug_Printf("[CAM] EOI (5x FF D9) forwarded -> pausing %u ms for OBC partition switch\r\n",
                        (unsigned)CAM_INTER_IMAGE_PAUSE_MS);
+        }
+      else if (chunk_hit_log_eoi)
+        {
+          if (sent == count && g_fd_uart7 >= 0)
+            {
+              static const uint8_t k_log_eoi4[8] = { 0xCAu, 0xD9u, 0xCAu, 0xD9u, 0xCAu, 0xD9u, 0xCAu, 0xD9u };
+              uart_write_all(g_fd_uart7, k_log_eoi4, 8u, CAM_UART_TIMEOUT);
+            }
+          cam_next_tx_tick = get_tick_ms() + CAM_TX_CHUNK_PACE_MS;
+          Debug_Printf("[CAM] LOG EOI (5x CA D9) forwarded to OBC\r\n");
         }
       else
         {
@@ -2439,7 +2455,7 @@ static void drain_uart8_cam(void)
 
           cam_received_bytes++;
 
-          if (!jpeg_stream_active)
+          if (!jpeg_stream_active && !cam_log_stream_active)
             {
               if (jpeg_wait_ff)
                 {
@@ -2455,10 +2471,42 @@ static void drain_uart8_cam(void)
                       cam_nonimage_bytes++;
                       jpeg_wait_ff = 1;
                     }
+                  else if (cam_rx_byte == 0xCAu)
+                    {
+                      cam_nonimage_bytes++;
+                      jpeg_wait_ff    = 0;
+                      cam_log_wait_ca = 1;
+                    }
                   else
                     {
                       cam_nonimage_bytes += 2u;
                       jpeg_wait_ff = 0;
+                    }
+                }
+              else if (cam_log_wait_ca)
+                {
+                  if (cam_rx_byte == 0xD8u)
+                    {
+                      Camera_BufferPush(0xCAu);
+                      Camera_BufferPush(0xD8u);
+                      cam_log_stream_active = 1;
+                      cam_log_wait_ca       = 0;
+                    }
+                  else if (cam_rx_byte == 0xCAu)
+                    {
+                      cam_nonimage_bytes++;
+                      cam_log_wait_ca = 1;
+                    }
+                  else if (cam_rx_byte == 0xFFu)
+                    {
+                      cam_nonimage_bytes++;
+                      cam_log_wait_ca = 0;
+                      jpeg_wait_ff    = 1;
+                    }
+                  else
+                    {
+                      cam_nonimage_bytes += 2u;
+                      cam_log_wait_ca = 0;
                     }
                 }
               else
@@ -2467,10 +2515,30 @@ static void drain_uart8_cam(void)
                     {
                       jpeg_wait_ff = 1;
                     }
+                  else if (cam_rx_byte == 0xCAu)
+                    {
+                      cam_log_wait_ca = 1;
+                    }
                   else
                     {
                       cam_nonimage_bytes++;
                     }
+                }
+            }
+          else if (cam_log_stream_active)
+            {
+              uint8_t previous_was_ca = cam_log_wait_ca;
+              Camera_BufferPush(cam_rx_byte);
+
+              if (previous_was_ca && cam_rx_byte == 0xD9u)
+                {
+                  cam_log_stream_active = 0;
+                  cam_log_wait_ca       = 0;
+                  cam_log_completed     = 1;
+                }
+              else
+                {
+                  cam_log_wait_ca = (cam_rx_byte == 0xCAu) ? 1u : 0u;
                 }
             }
           else
@@ -2551,7 +2619,6 @@ int main(int argc, FAR char *argv[])
                path_uart8, g_fd_uart8,
                path_uart4, g_fd_uart4);
   Debug_Printf("[UART] USART2 Debug interface initialized\r\n");
-  msn_log_partition_sizes(true);
 
   if (g_fd_uart7 < 0)
     {
@@ -2998,12 +3065,13 @@ int main(int argc, FAR char *argv[])
        * 5. CAMERA TIMEOUT / EARLY COMPLETION
        * ========================================= */
       if (cam_active &&
-          (jpeg_completed_count >= CAM_EXPECTED_IMAGES) &&
+          ((jpeg_completed_count >= CAM_EXPECTED_IMAGES) ||
+           (s_cam_trigger_cmd[0] == 0xCBu && cam_log_completed)) &&
           Camera_BufferEmpty() &&
           ((uint32_t)(get_tick_ms() - last_cam_rx_tick) >= CAM_POST_IMAGES_IDLE_MS))
         {
-          Debug_Printf("[CAM] %lu JPEG images completed -> stopping capture\r\n",
-                       (unsigned long)jpeg_completed_count);
+          Debug_Printf("[CAM] %s completed -> stopping capture\r\n",
+                       (s_cam_trigger_cmd[0] == 0xCBu) ? "Camera LOG" : "JPEG images");
           Camera_StopCapture();
         }
       else if (cam_active &&

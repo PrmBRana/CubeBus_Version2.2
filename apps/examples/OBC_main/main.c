@@ -2351,7 +2351,8 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
            * - Image 1: wait CAM_SOI_WAIT_MS after sending command.
            * - Image 2: wait CAM_SOI_WAIT_MS AFTER Image 1 was received.
            * If nothing is received within CAM_SOI_WAIT_MS, stop immediately. */
-          if (!in_photo && cam_elapsed_ms(&t_photo_start) >= CAM_SOI_WAIT_MS)
+          if (!in_photo && !in_cam_log && !cam_log_done &&
+              cam_elapsed_ms(&t_photo_start) >= CAM_SOI_WAIT_MS)
             {
               if (current_photo == 1)
                 {
