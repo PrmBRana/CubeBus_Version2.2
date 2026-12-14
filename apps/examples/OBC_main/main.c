@@ -127,7 +127,7 @@ FAR struct spi_dev_s *stm32wl5_spibus_initialize(int bus);
 #define NTC_R_PULLUP        10000.0f
 #define NTC_V_SUPPLY        2.500f
 #define NTC_R0              10000.0f
-#define NTC_BETA            3950.0f
+#define NTC_BETA            3976.0f   /* GAG10K3976B1: 10 kOhm @ 25C, Beta=3976K */
 #define NTC_T0              298.15f
 
 /* Detection thresholds */

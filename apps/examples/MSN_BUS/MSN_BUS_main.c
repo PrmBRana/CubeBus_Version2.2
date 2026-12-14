@@ -2921,7 +2921,8 @@ int main(int argc, FAR char *argv[])
           last_progress_tx      = 0;
 
           Debug_Printf("\r\n");
-          Debug_Printf("[OBC] Command 0xCA RECEIVED\r\n");
+          Debug_Printf("[OBC] Camera command 0x%02X (%uB) RECEIVED\r\n",
+                       s_cam_trigger_cmd[0], (unsigned)s_cam_trigger_len);
           Debug_Printf("[GPIO] PB12 EN_CAM = HIGH\r\n");
           Debug_Printf("[CAM] Camera power enabled\r\n");
           Debug_Printf("[CAM] Capture window = %lu seconds\r\n",
