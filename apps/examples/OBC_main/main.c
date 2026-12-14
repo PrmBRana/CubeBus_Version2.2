@@ -319,7 +319,7 @@ g_adc1_cfg[ADS7953_CHANNELS] =
   { "SP2_VOLT",       CHANNEL_TYPE_SOLAR_V,    "V",  ADC1_VDIV_SLOPE, 0.0f, false },
   { "ANT_TEMP",       CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
   { "BATT_TEMP",      CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
-  { "TEMP_BPB",       CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
+  { "TEMP_BPB",       CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
   { "TEMP1",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
   { "TEMP5",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
   { "TEMP4",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
