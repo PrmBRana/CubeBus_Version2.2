@@ -136,13 +136,13 @@ typedef enum
 #define OBC_RX_BUFFER_SIZE          256u
 #define OBC_RX_BUFFER_MASK          (OBC_RX_BUFFER_SIZE - 1u)
 
-#define CAM_RX_BUFFER_SIZE          131072u /* 128 KB SRAM buffer for large JPEGs */
+#define CAM_RX_BUFFER_SIZE          65536u  /* 64 KB SRAM buffer (fits 112 KB STM32F427 SRAM1) */
 #define CAM_RX_BUFFER_MASK          (CAM_RX_BUFFER_SIZE - 1u)
 
 #define CAM_TX_CHUNK_SIZE           128u
 #define CAM_UART_TIMEOUT            500u
-#define CAM_TX_CHUNK_PACE_MS        25u     /* 128 B / 25 ms = 5.12 KB/s */
-#define CAM_INTER_IMAGE_PAUSE_MS    1500u   /* 1.5 s quiet window after Frame 1 FF D9 for OBC NIR mount */
+#define CAM_TX_CHUNK_PACE_MS        20u     /* 128 B / 20 ms = 6.4 KB/s (prevents 64 KB RX overflow) */
+#define CAM_INTER_IMAGE_PAUSE_MS    1200u   /* 1.2 s quiet window after Frame 1 FF D9 for OBC NIR mount */
 
 #define CAM_PACKETS_PER_SENSOR      1u
 #define CAM_EXPECTED_PACKETS        2u
