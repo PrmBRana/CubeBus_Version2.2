@@ -51,16 +51,19 @@ namespace OpenBirdsOperation
         public inputDialogBeacon inputDialogBeacon;
         public inputDialogHK inputDialogHK;
         public inputDialogCamera inputDialogCamera;
+        public inputDialogCameraLog inputDialogCameraLog;
         public inputDialogADCS inputDialogADCS;
         public inputDialogEPDM inputDialogEPDM;
         public inputDialogDigipeater inputDialogDigipeater;
         public inputDialogLOG inputDialogLOG;
         public inputDialogCW inputDialogCW;
+        private Button btn_camera_log_decoder;
         private StringBuilder cwSerialLineBuffer = new StringBuilder();
         private readonly object serialReadLock = new object();
         private List<string> cwHistoryLines = new List<string>();
         private List<string> hkHistoryLines = new List<string>();
         private List<string> camHistoryLines = new List<string>();
+        private List<string> camLogHistoryLines = new List<string>();
         private List<string> epdmHistoryLines = new List<string>();
         private List<string> adcsHistoryLines = new List<string>();
         private ulong lastFlashAddr = 0;
@@ -778,7 +781,7 @@ namespace OpenBirdsOperation
             serialPollTimer.Enabled = true;
 
             autoSaveExcelTimer = new System.Windows.Forms.Timer();
-            autoSaveExcelTimer.Interval = 3000;  // Debounced auto-save every 3s when new packets arrive
+            autoSaveExcelTimer.Interval = 1000;  // Fast 1s real-time auto-save when new packets arrive
             autoSaveExcelTimer.Tick += AutoSaveExcelTimer_Tick;
             autoSaveExcelTimer.Enabled = true;
 
@@ -805,6 +808,7 @@ namespace OpenBirdsOperation
             }
             InitReservationTimeControls();
             InitFrequencyAndThemeControls();
+            InitCameraLogDecoderButton();
             SyncQuickEditFieldsFromCommandHex(true);
 
             // Replace ARDC logo with S2S-2 logo
@@ -1404,6 +1408,13 @@ namespace OpenBirdsOperation
             int idx = Math.Max(1, Math.Min(255, pairId));
             Command_HEX.Text = string.Format("53 04 1D D3 F3 {0:X2} 00 00 00 00 00 00 00", idx);
             Comments.Text = string.Format("Fetch Pair of Cam Images from Camera (CC {0:X2} 00)", idx);
+            var _ = Transmit_async();
+        }
+
+        public void TransmitFetchCamLogsCommand()
+        {
+            Command_HEX.Text = "53 04 1D D3 F2 00 00 00 00 00 00 00 00";
+            Comments.Text = "Fetch Camera Logs from Camera Payload (0xCB)";
             var _ = Transmit_async();
         }
 
@@ -2644,6 +2655,7 @@ namespace OpenBirdsOperation
                     btn_beacon_parser,
                     button_hk_data_parser,
                     button_camera_parser,
+                    btn_camera_log_decoder,
                     button_adcs_parser,
                     button_epdm_parser,
                     button_cw_decoder,
@@ -3180,6 +3192,39 @@ namespace OpenBirdsOperation
             }
         }
 
+        private void InitCameraLogDecoderButton()
+        {
+            if (tabPage1 == null || button_camera_parser == null || btn_camera_log_decoder != null) return;
+            btn_camera_log_decoder = new Button
+            {
+                Name = "btn_camera_log_decoder",
+                Text = "Camera_Log_Decoder",
+                Font = button_camera_parser.Font,
+                Size = new Size(125, button_camera_parser.Height),
+                Location = new Point(button_camera_parser.Right + 4, button_camera_parser.Top),
+                UseVisualStyleBackColor = true
+            };
+            btn_camera_log_decoder.Click += btn_camera_log_decoder_Click;
+            tabPage1.Controls.Add(btn_camera_log_decoder);
+            btn_camera_log_decoder.BringToFront();
+        }
+
+        private void btn_camera_log_decoder_Click(object sender, EventArgs e)
+        {
+            if (inputDialogCameraLog == null || inputDialogCameraLog.IsDisposed)
+            {
+                inputDialogCameraLog = new inputDialogCameraLog();
+                inputDialogCameraLog.formMain = this;
+                inputDialogCameraLog.Show();
+                inputDialogCameraLog.SyncCamLogLines(camLogHistoryLines);
+            }
+            else
+            {
+                inputDialogCameraLog.formMain = this;
+                inputDialogCameraLog.BringToFront();
+            }
+        }
+
         private void button_camera_parser_Click(object sender, EventArgs e)
         {
             if (inputDialogCamera == null || inputDialogCamera.IsDisposed)
@@ -3650,7 +3695,16 @@ namespace OpenBirdsOperation
                             inputDialogADCS.AppendLiveAdcsLine(line);
                         }
                     }
-                    else if (lastFlashAddr >= 0x04800000UL && lastFlashAddr < 0x06800000UL)
+                    else if (lastFlashAddr >= 0x06400000UL && lastFlashAddr < 0x06800000UL)
+                    {
+                        camLogHistoryLines.Add(line);
+                        if (camLogHistoryLines.Count > 1000) camLogHistoryLines.RemoveAt(0);
+                        if (inputDialogCameraLog != null && !inputDialogCameraLog.IsDisposed)
+                        {
+                            inputDialogCameraLog.AppendLiveCamLogLine(line);
+                        }
+                    }
+                    else if (lastFlashAddr >= 0x04800000UL && lastFlashAddr < 0x06400000UL)
                     {
                         camHistoryLines.Add(line);
                         if (camHistoryLines.Count > 1000) camHistoryLines.RemoveAt(0);
@@ -3726,6 +3780,18 @@ namespace OpenBirdsOperation
                     }
                 }
             }
+            else if (isFlashHexLine && (lastFlashAddr >= 0x06400000UL && lastFlashAddr < 0x06800000UL))
+            {
+                if (!IsNullOrBlankPayloadHex(line))
+                {
+                    camLogHistoryLines.Add(line);
+                    if (camLogHistoryLines.Count > 1000) camLogHistoryLines.RemoveAt(0);
+                    if (inputDialogCameraLog != null && !inputDialogCameraLog.IsDisposed)
+                    {
+                        inputDialogCameraLog.AppendLiveCamLogLine(line);
+                    }
+                }
+            }
             else if (isFlashHexLine && (lastFlashAddr >= 0x04800000UL && lastFlashAddr < 0x06400000UL))
             {
                 // CAM_RGB / CAM_NIR flash download — do not pollute HK history
@@ -3773,11 +3839,26 @@ namespace OpenBirdsOperation
                 }
                 else
                 {
-                    camHistoryLines.Add(line);
-                    if (camHistoryLines.Count > 1000) camHistoryLines.RemoveAt(0);
-                    if (inputDialogCamera != null && !inputDialogCamera.IsDisposed)
+                    bool isCamLogLine = line.IndexOf("CAD8", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        line.IndexOf("CA D8", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                                        (lastFlashAddr >= 0x06400000UL && lastFlashAddr < 0x06800000UL);
+                    if (isCamLogLine)
                     {
-                        inputDialogCamera.AppendLiveCameraLine(line);
+                        camLogHistoryLines.Add(line);
+                        if (camLogHistoryLines.Count > 1000) camLogHistoryLines.RemoveAt(0);
+                        if (inputDialogCameraLog != null && !inputDialogCameraLog.IsDisposed)
+                        {
+                            inputDialogCameraLog.AppendLiveCamLogLine(line);
+                        }
+                    }
+                    else
+                    {
+                        camHistoryLines.Add(line);
+                        if (camHistoryLines.Count > 1000) camHistoryLines.RemoveAt(0);
+                        if (inputDialogCamera != null && !inputDialogCamera.IsDisposed)
+                        {
+                            inputDialogCamera.AppendLiveCameraLine(line);
+                        }
                     }
                 }
             }

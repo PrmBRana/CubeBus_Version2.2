@@ -2111,7 +2111,39 @@ namespace OpenBirdsOperation
 
                 var msnLogPkts = otherFlashSnap.Where(p =>
                     string.Equals(p.Mission, "CAM_LOG", StringComparison.OrdinalIgnoreCase) ||
-                    (p.FlashAddr >= 0x06400000UL && p.FlashAddr < 0x06800000UL)).ToList();
+                    (p.FlashAddr >= 0x06400000UL && p.FlashAddr < 0x06800000UL) ||
+                    (p.RawBytes != null && p.RawBytes.Length >= 2 && p.RawBytes[0] == 0xCA && p.RawBytes[1] == 0xD8)).ToList();
+
+                // Also check if CA D8 ... CA D9 camera log arrived as camera chunks (e.g. via 0xCB)
+                var camLogFromCamChunks = new List<byte>();
+                foreach (var ch in camSnap)
+                {
+                    if (ch.RawBytes != null && ch.RawBytes.Length > 0)
+                    {
+                        if (camLogFromCamChunks.Count > 0 || (ch.RawBytes.Length >= 2 && ch.RawBytes[0] == 0xCA && ch.RawBytes[1] == 0xD8))
+                            camLogFromCamChunks.AddRange(ch.RawBytes);
+                    }
+                }
+                if (camLogFromCamChunks.Count == 0 && msnLogPkts.Count > 0)
+                {
+                    foreach (var mp in msnLogPkts)
+                    {
+                        if (mp.RawBytes != null && mp.RawBytes.Length > 0)
+                            camLogFromCamChunks.AddRange(mp.RawBytes);
+                    }
+                }
+                if (camLogFromCamChunks.Count >= 4)
+                {
+                    var decLog = DecodeCamLogPayload(camLogFromCamChunks.ToArray());
+                    if (decLog != null && decLog.HasAnySummary)
+                    {
+                        string camLogDir = Path.Combine(storageRoot, "CAM_DETAILS", "CAM_LOGS");
+                        if (!Directory.Exists(camLogDir)) Directory.CreateDirectory(camLogDir);
+                        string camLogXlsx = Path.Combine(camLogDir, ts + "_CAM_LOG_Data_Verification.xlsx");
+                        WriteDecodedCamLogExcel(camLogXlsx, decLog, camLogFromCamChunks.ToArray());
+                    }
+                }
+
                 if (msnLogPkts.Count > 0)
                 {
                     string msnLogDir = Path.Combine(storageRoot, "MSN_LOG");
@@ -3418,6 +3450,78 @@ namespace OpenBirdsOperation
                 r++;
             }
             ApplyBordersAndAutoFit(ws, 90);
+        }
+
+        public static void WriteDecodedCamLogExcel(string path, DecodedCamLogInfo info, byte[] rawBytes)
+        {
+            if (info == null) return;
+            using (var pkg = new ExcelPackage())
+            {
+                var ws = pkg.Workbook.Worksheets.Add("Decoded_CAM_LOG");
+                string[] hdrs = { "Field", "Code", "Count", "Total Bytes", "Details" };
+                for (int c = 0; c < hdrs.Length; c++) ws.Cells[1, c + 1].Value = hdrs[c];
+                StyleHeaderRow(ws, hdrs.Length, Color.FromArgb(88, 28, 135));
+
+                var rows = new[]
+                {
+                    Tuple.Create("SOF Header", "CA D8", info.HasSof ? "1" : "0", "", info.HasSof ? "Start-of-frame header found" : "Not found"),
+                    Tuple.Create("Blurry RGB", "b", info.BlurryCount.ToString(), info.BlurryBytes.ToString(), $"{info.BlurryCount} blurry RGB images ({info.BlurryBytes:N0} bytes total)"),
+                    Tuple.Create("Clear RGB", "c", info.ClearCount.ToString(), info.ClearBytes.ToString(), $"{info.ClearCount} clear RGB images ({info.ClearBytes:N0} bytes total)"),
+                    Tuple.Create("Cloudy RGB", "d", info.CloudyCount.ToString(), info.CloudyBytes.ToString(), $"{info.CloudyCount} cloudy RGB images ({info.CloudyBytes:N0} bytes total)"),
+                    Tuple.Create("Overexposed RGB", "o", info.OverexposedCount.ToString(), info.OverexposedBytes.ToString(), $"{info.OverexposedCount} overexposed RGB images ({info.OverexposedBytes:N0} bytes total)"),
+                    Tuple.Create("Underexposed RGB", "u", info.UnderexposedCount.ToString(), info.UnderexposedBytes.ToString(), $"{info.UnderexposedCount} underexposed RGB images ({info.UnderexposedBytes:N0} bytes total)"),
+                    Tuple.Create("NIR Images", "n", info.NirCount.ToString(), info.NirBytes.ToString(), $"{info.NirCount} NIR images ({info.NirBytes:N0} bytes total)"),
+                    Tuple.Create("Latest Captured Pair ID", "ID", info.LatestPairId ?? "", "", $"Latest captured pair ID ({info.LatestPairId ?? ""})"),
+                    Tuple.Create("Per-Image AI Class Codes", "Codes", (info.PerImageCodes?.Length ?? 0).ToString(), "", info.PerImageCodes ?? ""),
+                    Tuple.Create("EOF Footer", "CA D9", info.HasEof ? "1" : "0", "", info.HasEof ? "End-of-frame footer found" : "Not found")
+                };
+
+                int r = 2;
+                foreach (var row in rows)
+                {
+                    ws.Cells[r, 1].Value = row.Item1;
+                    ws.Cells[r, 2].Value = row.Item2;
+                    ws.Cells[r, 3].Value = row.Item3;
+                    ws.Cells[r, 4].Value = row.Item4;
+                    ws.Cells[r, 5].Value = row.Item5;
+                    r++;
+                }
+                ApplyBordersAndAutoFit(ws, 90);
+
+                if (!string.IsNullOrEmpty(info.PerImageCodes))
+                {
+                    var wsIds = pkg.Workbook.Worksheets.Add("Per_Image_IDs");
+                    wsIds.Cells[1, 1].Value = "Pair ID";
+                    wsIds.Cells[1, 2].Value = "AI Class Code";
+                    wsIds.Cells[1, 3].Value = "Classification";
+                    StyleHeaderRow(wsIds, 3, Color.FromArgb(30, 58, 138));
+                    for (int i = 0; i < info.PerImageCodes.Length; i++)
+                    {
+                        char ch = info.PerImageCodes[i];
+                        string desc = ch == 'b' ? "Blurry" : ch == 'c' ? "Clear" : ch == 'd' ? "Cloudy" :
+                                      ch == 'o' ? "Overexposed" : ch == 'u' ? "Underexposed" : ch == 'n' ? "NIR" : ch.ToString();
+                        wsIds.Cells[i + 2, 1].Value = (i + 1).ToString("D4");
+                        wsIds.Cells[i + 2, 2].Value = ch.ToString();
+                        wsIds.Cells[i + 2, 3].Value = desc;
+                    }
+                    ApplyBordersAndAutoFit(wsIds, 60);
+                }
+
+                if (rawBytes != null && rawBytes.Length > 0)
+                {
+                    var wsRaw = pkg.Workbook.Worksheets.Add("Raw_Data");
+                    wsRaw.Cells[1, 1].Value = "Packet Type";
+                    wsRaw.Cells[1, 2].Value = "Len (B)";
+                    wsRaw.Cells[1, 3].Value = "Raw Hex";
+                    StyleHeaderRow(wsRaw, 3, Color.FromArgb(51, 65, 85));
+                    wsRaw.Cells[2, 1].Value = "CAM_LOG";
+                    wsRaw.Cells[2, 2].Value = rawBytes.Length;
+                    wsRaw.Cells[2, 3].Value = BytesToSpacedHex(rawBytes, 0, rawBytes.Length);
+                    ApplyBordersAndAutoFit(wsRaw, 100);
+                }
+
+                SavePackageSafe(pkg, path);
+            }
         }
 
         private static void WriteDecodedSeekPtrSheet(ExcelWorksheet ws, List<FlashChunkRecord> packets)

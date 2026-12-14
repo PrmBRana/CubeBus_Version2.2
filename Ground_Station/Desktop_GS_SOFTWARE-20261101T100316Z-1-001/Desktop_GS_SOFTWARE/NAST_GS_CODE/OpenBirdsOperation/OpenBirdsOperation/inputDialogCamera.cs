@@ -33,7 +33,6 @@ namespace OpenBirdsOperation
         NumericUpDown numTargetImg;
         Button btnDlTargetImg;
         Button btnFetchPair;
-        Button btnDecodeCamLog;
 
         public inputDialogCamera()
         {
@@ -77,7 +76,7 @@ namespace OpenBirdsOperation
                 Text = "ID:",
                 AutoSize = true,
                 Font = new Font("Microsoft Sans Serif", 8F, FontStyle.Bold),
-                Location = new Point(Math.Max(10, groupBox1.Width - 430), 17),
+                Location = new Point(Math.Max(10, groupBox1.Width - 348), 17),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             numTargetImg = new NumericUpDown
@@ -87,14 +86,14 @@ namespace OpenBirdsOperation
                 Value = 1,
                 Size = new Size(44, 20),
                 Font = new Font("Consolas", 8.5F, FontStyle.Bold),
-                Location = new Point(Math.Max(35, groupBox1.Width - 404), 14),
+                Location = new Point(Math.Max(35, groupBox1.Width - 322), 14),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             btnFetchPair = new Button
             {
                 Text = "Fetch Pair",
                 Size = new Size(72, 22),
-                Location = new Point(Math.Max(82, groupBox1.Width - 355), 14),
+                Location = new Point(Math.Max(82, groupBox1.Width - 273), 14),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 BackColor = Color.FromArgb(13, 148, 136),
                 ForeColor = Color.White,
@@ -115,7 +114,7 @@ namespace OpenBirdsOperation
             {
                 Text = "DL Img",
                 Size = new Size(56, 22),
-                Location = new Point(Math.Max(158, groupBox1.Width - 278), 14),
+                Location = new Point(Math.Max(158, groupBox1.Width - 196), 14),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 BackColor = Color.FromArgb(37, 99, 235),
                 ForeColor = Color.White,
@@ -134,18 +133,6 @@ namespace OpenBirdsOperation
                     formMain.TransmitRealCameraCommand(imgNum);
                 }
             };
-            btnDecodeCamLog = new Button
-            {
-                Text = "Decode Log",
-                Size = new Size(78, 22),
-                Location = new Point(Math.Max(218, groupBox1.Width - 216), 14),
-                Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                BackColor = Color.FromArgb(109, 40, 217),
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Font = new Font("Microsoft Sans Serif", 7.8F, FontStyle.Bold)
-            };
-            btnDecodeCamLog.Click += (s, e) => DecodeCamLogFromTextBox();
 
             btnPrevImg = new Button
             {
@@ -185,16 +172,36 @@ namespace OpenBirdsOperation
             groupBox1.Controls.Add(numTargetImg);
             groupBox1.Controls.Add(btnFetchPair);
             groupBox1.Controls.Add(btnDlTargetImg);
-            groupBox1.Controls.Add(btnDecodeCamLog);
             groupBox1.Controls.Add(btnPrevImg);
             groupBox1.Controls.Add(btnNextImg);
             lblTargetImg.BringToFront();
             numTargetImg.BringToFront();
             btnFetchPair.BringToFront();
             btnDlTargetImg.BringToFront();
-            btnDecodeCamLog.BringToFront();
             btnPrevImg.BringToFront();
             btnNextImg.BringToFront();
+        }
+
+        private static List<byte> ExtractCameraHexBytes(string raw)
+        {
+            var bytes = new List<byte>();
+            var jsonHexMatches = Regex.Matches(raw, "\"hex\"\\s*:\\s*\"([0-9a-fA-F]+)\"");
+            if (jsonHexMatches.Count > 0)
+            {
+                foreach (Match m in jsonHexMatches)
+                {
+                    string hx = m.Groups[1].Value;
+                    for (int i = 0; i + 1 < hx.Length; i += 2)
+                        bytes.Add(Convert.ToByte(hx.Substring(i, 2), 16));
+                }
+            }
+            else
+            {
+                string cleanHex = Regex.Replace(raw, @"[^0-9A-Fa-f]", "");
+                for (int i = 0; i + 1 < cleanHex.Length; i += 2)
+                    bytes.Add(Convert.ToByte(cleanHex.Substring(i, 2), 16));
+            }
+            return bytes;
         }
 
         private void DecodeCamLogFromTextBox()
@@ -208,23 +215,7 @@ namespace OpenBirdsOperation
                     return;
                 }
 
-                var bytes = new List<byte>();
-                var jsonHexMatches = Regex.Matches(raw, "\"hex\"\\s*:\\s*\"([0-9a-fA-F]+)\"");
-                if (jsonHexMatches.Count > 0)
-                {
-                    foreach (Match m in jsonHexMatches)
-                    {
-                        string hx = m.Groups[1].Value;
-                        for (int i = 0; i + 1 < hx.Length; i += 2)
-                            bytes.Add(Convert.ToByte(hx.Substring(i, 2), 16));
-                    }
-                }
-                else
-                {
-                    string cleanHex = Regex.Replace(raw, @"[^0-9A-Fa-f]", "");
-                    for (int i = 0; i + 1 < cleanHex.Length; i += 2)
-                        bytes.Add(Convert.ToByte(cleanHex.Substring(i, 2), 16));
-                }
+                var bytes = ExtractCameraHexBytes(raw);
 
                 var info = GsExcelLogger.DecodeCamLogPayload(bytes.ToArray());
                 if (info == null || !info.HasAnySummary)
@@ -235,7 +226,12 @@ namespace OpenBirdsOperation
 
                 string report = info.FormatDetailedReport();
                 rTBox_cam_raw_data.AppendText("\n\n" + report + "\n");
-                MessageBox.Show(report, "Camera Log Decoded", MessageBoxButtons.OK, MessageBoxIcon.Information);
+
+                string camLogDir = operationMain.ResolveStorageDir("CAM_DETAILS/CAM_LOGS");
+                string camLogXlsx = Path.Combine(camLogDir, DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") + "_CAM_LOG_Data_Verification.xlsx");
+                GsExcelLogger.WriteDecodedCamLogExcel(camLogXlsx, info, bytes.ToArray());
+
+                MessageBox.Show(report + "\nSaved Excel:\n" + camLogXlsx, "Camera Log Decoded & Saved", MessageBoxButtons.OK, MessageBoxIcon.Information);
             }
             catch (Exception ex)
             {
@@ -404,6 +400,12 @@ namespace OpenBirdsOperation
         {
             if (!string.IsNullOrWhiteSpace(rTBox_cam_raw_data.Text))
             {
+                string upperCompact = Regex.Replace(rTBox_cam_raw_data.Text, @"[^0-9A-Fa-f]", "").ToUpperInvariant();
+                if (upperCompact.Contains("CAD8"))
+                {
+                    DecodeCamLogFromTextBox();
+                    return;
+                }
                 try
                 {
                     string rawText = rTBox_cam_raw_data.Text;
@@ -1268,45 +1270,24 @@ namespace OpenBirdsOperation
 
         private void btn_decode_log_Click(object sender, EventArgs e)
         {
+            // Decode CA D8 ... CA D9 Camera Log format directly in the Camera Parser UI
+            DecodeCamLogFromTextBox();
+
             try
             {
                 string rawCAMSRx = rTBox_cam_raw_data.Text;
-                rawCAMSRx = rawCAMSRx.Replace(" ", "").Replace("\r", "").Replace("\t", "").Replace("\n", "");
-
-                rawCAMSRx = rawCAMSRx.ToUpper();
-
-                string sequenceToExclude = "404040404040E0729C64A692406103F0";
-
-                string result;
-
-                // Loop to handle all occurrences of sequenceToExclude
-                result = RemoveAndSeparateSequences(rawCAMSRx, sequenceToExclude);
-
-                Console.WriteLine(result);
-
-                savingCAMRootPath = operationMain.ResolveStorageDir("CAM_DETAILS/CAM_LOGS");
-                DateTime dt = DateTime.UtcNow;
-                string time = dt.ToString("yyyyMMdd_HHmmss");
-                string folderPath = savingCAMRootPath;
-                string fileName;
-                string absolutePath;
-
-                fileName = time + "_CAM_LOG_Data_Verification.xlsx";
-                absolutePath = System.IO.Path.Combine(folderPath, fileName);
-                LOGsaveToExcel(result, absolutePath);
-                btn_get_log.Enabled = true;
-                rTBox_cam_raw_data.Text = "";
-
+                if (rawCAMSRx.IndexOf("404040404040E0729C64A692406103F0", StringComparison.OrdinalIgnoreCase) >= 0)
+                {
+                    rawCAMSRx = rawCAMSRx.Replace(" ", "").Replace("\r", "").Replace("\t", "").Replace("\n", "").ToUpper();
+                    string result = RemoveAndSeparateSequences(rawCAMSRx, "404040404040E0729C64A692406103F0");
+                    savingCAMRootPath = operationMain.ResolveStorageDir("CAM_DETAILS/CAM_LOGS");
+                    string time = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
+                    string absolutePath = System.IO.Path.Combine(savingCAMRootPath, time + "_CAM_LOG_Data_Verification.xlsx");
+                    LOGsaveToExcel(result, absolutePath);
+                    btn_get_log.Enabled = true;
+                }
             }
-            catch (Exception ex)
-            {
-                MessageBox.Show(
-                       $"CAMERA LOG Operation Invalid \n {ex.Message}",
-                       "Please input valid raw data",
-                       MessageBoxButtons.OK,
-                       MessageBoxIcon.Error
-                );
-            }
+            catch { }
         }
 
         static void LOGsaveToExcel(string result, string absolutePath)
@@ -1433,6 +1414,12 @@ namespace OpenBirdsOperation
 
             if (!string.IsNullOrWhiteSpace(rTBox_cam_raw_data.Text))
             {
+                string upperCompact = Regex.Replace(rTBox_cam_raw_data.Text, @"[^0-9A-Fa-f]", "").ToUpperInvariant();
+                if (upperCompact.Contains("CAD8"))
+                {
+                    DecodeCamLogFromTextBox();
+                    return;
+                }
 
                 try
                 {
@@ -1450,16 +1437,12 @@ namespace OpenBirdsOperation
 
                     Console.WriteLine(result);
 
-                    savingCAMRootPath = "../Storage/CAM_DETAILS/CAM_LOGS";
+                    savingCAMRootPath = operationMain.ResolveStorageDir("CAM_DETAILS/CAM_LOGS");
                     Properties.Settings.Default.savePathCAMLOG = savingCAMRootPath;
                     Properties.Settings.Default.Save();
 
-                    CAMRootPAth = Properties.Settings.Default.savePathCAMLOG;
-
                     DateTime dt = DateTime.UtcNow;
                     string time = dt.ToString("yyyyMMdd_HHmmss");
-
-                    savingCAMRootPath = CAMRootPAth;
 
                     if (!Directory.Exists(savingCAMRootPath))
                     {
