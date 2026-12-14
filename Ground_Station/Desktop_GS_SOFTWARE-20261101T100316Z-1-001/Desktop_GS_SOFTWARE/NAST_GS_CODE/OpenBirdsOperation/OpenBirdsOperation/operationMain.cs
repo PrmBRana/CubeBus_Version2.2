@@ -111,7 +111,9 @@ namespace OpenBirdsOperation
         private ComboBox cmbQuickCommand;
         private List<Tuple<string, string, string>> quickCommandEntries;
         private RadioButton rbDummyMode;
+        private RadioButton rbMorseMode;
         private bool isDummyRadioMode = false;
+        private bool isMorseRadioMode = false;
         private volatile bool cwSoundEnabled = true;
         private volatile int selectedSoundProfile = 0; // 0:Morse+Chime, 1:Soft Beep, 2:High Ping, 3:Radio Bell, 4:CW Only, 5:GMSK Only
         private volatile int selectedAckSound = 0;
@@ -969,9 +971,30 @@ namespace OpenBirdsOperation
             {
                 if (string.IsNullOrWhiteSpace(Sending_command))
                 {
-                    MessageBox.Show("Please type text or data to send in Dummy mode.", "Dummy Data Empty", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    MessageBox.Show(isMorseRadioMode
+                        ? "Please type text to transmit in Morse code."
+                        : "Please type text or data to send in Dummy mode.",
+                        isMorseRadioMode ? "Morse Text Empty" : "Dummy Data Empty",
+                        MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
                 }
+
+                string morsePattern = isMorseRadioMode ? ConvertTextToMorse(Sending_command) : null;
+                if (isMorseRadioMode)
+                {
+                    string textToPlay = Sending_command;
+                    Task.Run(() =>
+                    {
+                        try
+                        {
+                            byte[] wav = BuildMorseWavBytes(textToPlay, 4);
+                            if (wav != null && wav.Length > 44) PlayWavBytes(wav);
+                        }
+                        catch { }
+                    });
+                }
+
+                string txPayload = isMorseRadioMode ? ("MORSE:" + Sending_command) : Sending_command;
                 if (TncPortConnected || (plutoSdrConnected && plutoSdrLink != null && plutoSdrLink.IsConnected))
                 {
                     TransmitButton.Enabled = false;
@@ -979,12 +1002,14 @@ namespace OpenBirdsOperation
                     {
                         ChangeUplinkFrequency();
                         await Task.Delay(750);
-                        TransmitDigipeaterMessage(Sending_command);
+                        TransmitDigipeaterMessage(txPayload);
                         await Task.Delay(750);
                         ChangeDownlinkFrequency();
                         if (RxDataTextBox != null)
                         {
-                            RxDataTextBox.AppendText($"[DUMMY TX] {Sending_command}\n");
+                            RxDataTextBox.AppendText(isMorseRadioMode
+                                ? $"[MORSE TX] \"{Sending_command}\" -> {morsePattern}\n"
+                                : $"[DUMMY TX] {Sending_command}\n");
                         }
                     }
                     finally
@@ -996,7 +1021,9 @@ namespace OpenBirdsOperation
                 {
                     if (RxDataTextBox != null)
                     {
-                        RxDataTextBox.AppendText($"[DUMMY TX (Local)] {Sending_command}\n");
+                        RxDataTextBox.AppendText(isMorseRadioMode
+                            ? $"[MORSE TX (Local)] \"{Sending_command}\" -> {morsePattern}\n"
+                            : $"[DUMMY TX (Local)] {Sending_command}\n");
                     }
                 }
                 return;
@@ -1814,12 +1841,13 @@ namespace OpenBirdsOperation
             try { serialPollTimer?.Stop(); } catch { }
         }
 
-        private void SetCommandInputDummyMode(bool dummy)
+        private void SetCommandInputDummyMode(bool dummy, bool morse = false)
         {
             isDummyRadioMode = dummy;
+            isMorseRadioMode = dummy && morse;
             if (CommandLabel != null)
             {
-                CommandLabel.Text = dummy ? "Dummy Data" : "Command(HEX)";
+                CommandLabel.Text = !dummy ? "Command(HEX)" : (morse ? "Morse Text" : "Dummy Data");
             }
             if (Command_HEX != null)
             {
@@ -4570,6 +4598,32 @@ namespace OpenBirdsOperation
                 };
                 RadioMode.Controls.Add(rbDummyMode);
                 rbDummyMode.BringToFront();
+
+                rbMorseMode = new RadioButton
+                {
+                    AutoSize = true,
+                    Name = "rbMorseMode",
+                    Text = "Morse",
+                    Location = new Point(92, 44),
+                    UseVisualStyleBackColor = true
+                };
+                rbMorseMode.CheckedChanged += (s, e) =>
+                {
+                    if (rbMorseMode != null && rbMorseMode.Checked)
+                    {
+                        if (digipeaterWindow != null && !digipeaterWindow.IsDisposed)
+                        {
+                            digipeaterWindow.Close();
+                        }
+                        TELEMETRY_FLAG = true;
+                        DIGIPEATER_FLAG = false;
+                        SetCommandInputDummyMode(true, true);
+                        if (TransmitButton != null) TransmitButton.Enabled = true;
+                        if (Comments != null) Comments.Text = "Morse Mode: Type text and press Transmit to send in Morse code";
+                    }
+                };
+                RadioMode.Controls.Add(rbMorseMode);
+                rbMorseMode.BringToFront();
             }
 
             if (tabPage1 != null && chkAutoSaveExcel != null && lblCurrentPktStats == null)
@@ -4790,6 +4844,24 @@ namespace OpenBirdsOperation
             Interlocked.Increment(ref nackReceivedCount);
             EnqueueNackSound();
             MarkExcelDirtyAndRefreshCounter();
+        }
+
+        private static string ConvertTextToMorse(string text)
+        {
+            if (string.IsNullOrWhiteSpace(text)) return "";
+            var tokens = new List<string>();
+            foreach (char raw in text.ToUpperInvariant())
+            {
+                if (raw == ' ')
+                {
+                    if (tokens.Count > 0 && tokens[tokens.Count - 1] != "/") tokens.Add("/");
+                }
+                else if (MorseAudioTable.TryGetValue(raw, out string code))
+                {
+                    tokens.Add(code);
+                }
+            }
+            return string.Join(" ", tokens);
         }
 
         private void EnsureSoundWorkerStarted()
