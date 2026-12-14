@@ -4572,7 +4572,19 @@ namespace OpenBirdsOperation
             if (RadioMode != null && rbDummyMode == null)
             {
                 if (FmdRadioButton != null) FmdRadioButton.Location = new Point(10, 18);
-                if (CwRadioButton != null) CwRadioButton.Location = new Point(92, 18);
+                int col2X = (FmdRadioButton != null) ? Math.Max(104, FmdRadioButton.Right + 10) : 104;
+                if (CwRadioButton != null)
+                {
+                    CwRadioButton.Location = new Point(col2X, 18);
+                    CwRadioButton.BringToFront();
+                    int needW = CwRadioButton.Right + 10;
+                    if (needW > RadioMode.Width)
+                    {
+                        int delta = needW - RadioMode.Width;
+                        RadioMode.Left -= delta;
+                        RadioMode.Width = needW;
+                    }
+                }
                 rbDummyMode = new RadioButton
                 {
                     AutoSize = true,
@@ -4604,7 +4616,7 @@ namespace OpenBirdsOperation
                     AutoSize = true,
                     Name = "rbMorseMode",
                     Text = "Morse",
-                    Location = new Point(92, 44),
+                    Location = new Point(col2X, 44),
                     UseVisualStyleBackColor = true
                 };
                 rbMorseMode.CheckedChanged += (s, e) =>
