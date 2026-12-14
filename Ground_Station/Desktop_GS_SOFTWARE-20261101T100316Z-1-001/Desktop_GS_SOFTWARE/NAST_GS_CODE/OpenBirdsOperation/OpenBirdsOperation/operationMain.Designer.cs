@@ -1923,7 +1923,7 @@ namespace OpenBirdsOperation
             this.Controls.Add(this.pictureBox1);
             try { this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon"))); } catch { }
             this.Margin = new System.Windows.Forms.Padding(2);
-            this.MinimumSize = new System.Drawing.Size(976, 719);
+            this.MinimumSize = new System.Drawing.Size(1040, 720);
             this.Name = "operationMain";
             this.Text = "अन्तरिक्ष प्रतिष्ठान नेपाल | Antarikchya Pratisthan Nepal - GS";
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.MainForm_FormClosing);

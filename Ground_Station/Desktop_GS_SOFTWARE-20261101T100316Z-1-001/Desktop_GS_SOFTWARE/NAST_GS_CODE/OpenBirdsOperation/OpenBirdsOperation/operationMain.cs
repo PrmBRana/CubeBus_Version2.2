@@ -110,6 +110,8 @@ namespace OpenBirdsOperation
         private ComboBox cmbNackSound;
         private ComboBox cmbQuickCommand;
         private List<Tuple<string, string, string>> quickCommandEntries;
+        private RadioButton rbDummyMode;
+        private bool isDummyRadioMode = false;
         private volatile bool cwSoundEnabled = true;
         private volatile int selectedSoundProfile = 0; // 0:Morse+Chime, 1:Soft Beep, 2:High Ping, 3:Radio Bell, 4:CW Only, 5:GMSK Only
         private volatile int selectedAckSound = 0;
@@ -537,7 +539,7 @@ namespace OpenBirdsOperation
         public operationMain()
         {
             InitializeComponent();
-            this.ClientSize = new System.Drawing.Size(960, 743);
+            this.ClientSize = new System.Drawing.Size(1024, 743);
             this.Text = "अन्तरिक्ष प्रतिष्ठान नेपाल | Antarikchya Pratisthan Nepal - GS";
             try
             {
@@ -958,6 +960,43 @@ namespace OpenBirdsOperation
         {
             string Sending_command = Command_HEX.Text != null ? Command_HEX.Text.Trim() : "";
             string Sending_coments = Comments.Text;
+
+            if (isDummyRadioMode)
+            {
+                if (string.IsNullOrWhiteSpace(Sending_command))
+                {
+                    MessageBox.Show("Please type text or data to send in Dummy mode.", "Dummy Data Empty", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+                if (TncPortConnected || (plutoSdrConnected && plutoSdrLink != null && plutoSdrLink.IsConnected))
+                {
+                    TransmitButton.Enabled = false;
+                    try
+                    {
+                        ChangeUplinkFrequency();
+                        await Task.Delay(750);
+                        TransmitDigipeaterMessage(Sending_command);
+                        await Task.Delay(750);
+                        ChangeDownlinkFrequency();
+                        if (RxDataTextBox != null)
+                        {
+                            RxDataTextBox.AppendText($"[DUMMY TX] {Sending_command}\n");
+                        }
+                    }
+                    finally
+                    {
+                        TransmitButton.Enabled = true;
+                    }
+                }
+                else
+                {
+                    if (RxDataTextBox != null)
+                    {
+                        RxDataTextBox.AppendText($"[DUMMY TX (Local)] {Sending_command}\n");
+                    }
+                }
+                return;
+            }
 
             if (string.IsNullOrWhiteSpace(Sending_command))
             {
@@ -1757,10 +1796,53 @@ namespace OpenBirdsOperation
             try { serialPollTimer?.Stop(); } catch { }
         }
 
+        private void SetCommandInputDummyMode(bool dummy)
+        {
+            isDummyRadioMode = dummy;
+            if (CommandLabel != null)
+            {
+                CommandLabel.Text = dummy ? "Dummy Data" : "Command(HEX)";
+            }
+            if (Command_HEX != null)
+            {
+                if (dummy)
+                {
+                    Command_HEX.Mask = "";
+                    Command_HEX.MaxLength = 128;
+                    Command_HEX.Multiline = true;
+                    int dummyW = (tabPage1 != null) ? Math.Max(520, tabPage1.ClientSize.Width - Command_HEX.Left - 18) : 560;
+                    Command_HEX.Size = new Size(dummyW, 48);
+                    Command_HEX.Text = "";
+                }
+                else
+                {
+                    Command_HEX.Multiline = false;
+                    Command_HEX.Size = new Size(390, 24);
+                    Command_HEX.Mask = ">AA AA AA AA AA AA AA AA AA AA AA AA AA";
+                    Command_HEX.Text = "00000000000000000000000000";
+                }
+            }
+            Control[] cmdParamCtrls = new Control[]
+            {
+                cmbQuickCommand, cmbAddrPreset, lblSkipPkts, numSkipPackets,
+                lblStartAddr, txtStartAddr, lblPktCount, numPacketCount,
+                lblPktHexPreview, btnApplyCmdParams
+            };
+            foreach (Control c in cmdParamCtrls)
+            {
+                if (c != null)
+                {
+                    c.Enabled = !dummy;
+                    c.Visible = !dummy;
+                }
+            }
+        }
+
         private void CwRadioButton_CheckedChanged(object sender, EventArgs e)
         {
             if (CwRadioButton != null && CwRadioButton.Checked)
             {
+                SetCommandInputDummyMode(false);
                 if (digipeaterWindow == null || digipeaterWindow.IsDisposed)
                 {
                     digipeaterWindow = new sendDialogDigipeaterCMD(this);
@@ -1794,6 +1876,7 @@ namespace OpenBirdsOperation
         {
             if (FmdRadioButton != null && FmdRadioButton.Checked)
             {
+                SetCommandInputDummyMode(false);
                 if (digipeaterWindow != null && !digipeaterWindow.IsDisposed)
                 {
                     digipeaterWindow.Close();
@@ -2361,17 +2444,32 @@ namespace OpenBirdsOperation
 
             if (tabPage1 != null && btn_beacon_parser != null && btn_LOG != null)
             {
-                if (Command_HEX != null && cmbQuickCommand != null)
+                if (Command_HEX != null && isDummyRadioMode)
+                {
+                    int dummyW = Math.Max(520, tabPage1.ClientSize.Width - Command_HEX.Left - 18);
+                    Command_HEX.Size = new Size(dummyW, 48);
+                }
+                else if (Command_HEX != null && cmbQuickCommand != null)
                 {
                     int qcLeft = Command_HEX.Right + 10;
                     int qcWidth = Math.Max(160, tabPage1.ClientSize.Width - qcLeft - 8);
                     cmbQuickCommand.Location = new Point(qcLeft, Command_HEX.Top);
                     cmbQuickCommand.Size = new Size(qcWidth, Command_HEX.Height);
                 }
+                if (panelCwLive != null)
+                {
+                    int liveMaxW = Math.Max(140, panelCwLive.Width - 210);
+                    if (lblCwMainLive != null) lblCwMainLive.Width = liveMaxW;
+                    if (lblCwMainLast != null) lblCwMainLast.Width = liveMaxW;
+                }
                 if (btnApplyCmdParams != null && lblPktHexPreview != null && TransmitButton != null && cmbAddrPreset != null)
                 {
-                    int applyX = Math.Min(lblPktHexPreview.Right + 10, TransmitButton.Left - btnApplyCmdParams.Width - 8);
-                    applyX = Math.Max(lblPktHexPreview.Right + 4, applyX);
+                    int maxRight = TransmitButton.Left - 10;
+                    int applyX = lblPktHexPreview.Right + 8;
+                    if (applyX + btnApplyCmdParams.Width > maxRight)
+                    {
+                        applyX = maxRight - btnApplyCmdParams.Width;
+                    }
                     btnApplyCmdParams.Location = new Point(applyX, cmbAddrPreset.Top - 1);
                 }
                 Control pnlRsv = tabPage1.Controls["pnlRsvControls"];
@@ -4405,6 +4503,37 @@ namespace OpenBirdsOperation
                 cmbQuickCommand.BringToFront();
             }
 
+            if (RadioMode != null && rbDummyMode == null)
+            {
+                if (FmdRadioButton != null) FmdRadioButton.Location = new Point(10, 18);
+                if (CwRadioButton != null) CwRadioButton.Location = new Point(92, 18);
+                rbDummyMode = new RadioButton
+                {
+                    AutoSize = true,
+                    Name = "rbDummyMode",
+                    Text = "Dummy",
+                    Location = new Point(10, 44),
+                    UseVisualStyleBackColor = true
+                };
+                rbDummyMode.CheckedChanged += (s, e) =>
+                {
+                    if (rbDummyMode != null && rbDummyMode.Checked)
+                    {
+                        if (digipeaterWindow != null && !digipeaterWindow.IsDisposed)
+                        {
+                            digipeaterWindow.Close();
+                        }
+                        TELEMETRY_FLAG = true;
+                        DIGIPEATER_FLAG = false;
+                        SetCommandInputDummyMode(true);
+                        if (TransmitButton != null) TransmitButton.Enabled = true;
+                        if (Comments != null) Comments.Text = "Dummy Mode: Type text/data and press Transmit";
+                    }
+                };
+                RadioMode.Controls.Add(rbDummyMode);
+                rbDummyMode.BringToFront();
+            }
+
             this.Controls.Add(lblUlFreqTitle);
             this.Controls.Add(txtUlFreqMHz);
             this.Controls.Add(lblDlFreqTitle);
@@ -5228,6 +5357,7 @@ namespace OpenBirdsOperation
 
         private void Command_HEX_TextChanged(object sender, EventArgs e)
         {
+            if (isDummyRadioMode) return;
             SyncQuickEditFieldsFromCommandHex(false);
         }
 
