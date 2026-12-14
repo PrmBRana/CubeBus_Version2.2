@@ -106,9 +106,19 @@ namespace OpenBirdsOperation
         private System.Windows.Forms.Timer tickerTimer;
         private Button btnCwSoundToggle;
         private ComboBox cmbSoundProfile;
+        private ComboBox cmbAckSound;
+        private ComboBox cmbNackSound;
         private volatile bool cwSoundEnabled = true;
         private volatile int selectedSoundProfile = 0; // 0:Morse+Chime, 1:Soft Beep, 2:High Ping, 3:Radio Bell, 4:CW Only, 5:GMSK Only
+        private volatile int selectedAckSound = 0;
+        private volatile int selectedNackSound = 0;
         private DateTime lastGmskSoundUtc = DateTime.MinValue;
+        private DateTime lastAckSoundUtc = DateTime.MinValue;
+        private DateTime lastNackSoundUtc = DateTime.MinValue;
+        private int ackReceivedCount = 0;
+        private int nackReceivedCount = 0;
+        private DateTime lastAckCountUtc = DateTime.MinValue;
+        private DateTime lastNackCountUtc = DateTime.MinValue;
         private readonly ConcurrentQueue<string> cwSoundQueue = new ConcurrentQueue<string>();
         private readonly AutoResetEvent cwSoundSignal = new AutoResetEvent(false);
         private Thread cwSoundThread = null;
@@ -1549,7 +1559,18 @@ namespace OpenBirdsOperation
                             try
                             {
                                 sessionExcelLogger.RecordPlutoAx25Frame(frameRec);
-                                EnqueueGmskPacketSound();
+                                if (frameRec != null && frameRec.Category == "ACK")
+                                {
+                                    RecordAckReceived();
+                                }
+                                else if (frameRec != null && frameRec.Category == "NACK")
+                                {
+                                    RecordNackReceived();
+                                }
+                                else
+                                {
+                                    EnqueueGmskPacketSound();
+                                }
                                 MarkExcelDirtyAndRefreshCounter();
                             }
                             catch { }
@@ -2124,13 +2145,13 @@ namespace OpenBirdsOperation
             {
                 sessionExcelLogger.GetCounts(out int axOk, out int axFail, out int cwCnt, out int hkCnt, out int camCnt, out int adcsCnt, out int epdmCnt, out int lostTot);
                 int totalAx = axOk + axFail;
-                if (totalAx > 0 || cwCnt > 0)
+                if (totalAx > 0 || cwCnt > 0 || ackReceivedCount > 0 || nackReceivedCount > 0)
                 {
-                    receivedPacketsLabel.Text = $"AX.25: {axOk} (Fail:{axFail}) | CW: {cwCnt} | Lost: {lostTot}";
+                    receivedPacketsLabel.Text = $"AX.25: {axOk} (Fail:{axFail}) | ACK: {ackReceivedCount} | NACK: {nackReceivedCount} | CW: {cwCnt} | Lost: {lostTot}";
                 }
                 else
                 {
-                    receivedPacketsLabel.Text = $"AX.25: 0 | CW: 0 | Lines: {receivedPacketNumber}";
+                    receivedPacketsLabel.Text = $"AX.25: 0 | ACK: 0 | NACK: 0 | CW: 0 | Lines: {receivedPacketNumber}";
                 }
                 if (SaveReceiveDataButton != null && (totalAx > 0 || cwCnt > 0 || receivedPacketNumber > 0))
                 {
@@ -2249,6 +2270,8 @@ namespace OpenBirdsOperation
         private void ClearRxDataButton_Click(object sender, EventArgs e)
         {
             receivedPacketNumber = 0;
+            ackReceivedCount = 0;
+            nackReceivedCount = 0;
             RxDataTextBox.Text = "";
             RefreshRxCounterLabel();
         }
@@ -3279,11 +3302,22 @@ namespace OpenBirdsOperation
                 inputDialogCW.FeedLine(line);
             }
 
+            bool isAckLine = !isTxEcho &&
+                             ((line.IndexOf("\"type\":\"ACK\"", StringComparison.OrdinalIgnoreCase) >= 0) ||
+                              (line.IndexOf("[SATELLITE-ACK]", StringComparison.OrdinalIgnoreCase) >= 0));
+
             // Detect Satellite NACK (Null Command / Empty or Null Flash Read rejection)
-            bool isNackLine = (line.IndexOf("\"type\":\"NACK\"", StringComparison.OrdinalIgnoreCase) >= 0) ||
-                              (line.IndexOf("[SATELLITE-NACK]", StringComparison.OrdinalIgnoreCase) >= 0);
+            bool isNackLine = !isTxEcho &&
+                              ((line.IndexOf("\"type\":\"NACK\"", StringComparison.OrdinalIgnoreCase) >= 0) ||
+                               (line.IndexOf("[SATELLITE-NACK]", StringComparison.OrdinalIgnoreCase) >= 0));
+
+            if (isAckLine)
+            {
+                RecordAckReceived();
+            }
             if (isNackLine)
             {
+                RecordNackReceived();
                 if (inputDialogHK != null && !inputDialogHK.IsDisposed)
                 {
                     inputDialogHK.AppendLiveHkLine(line);
@@ -4199,24 +4233,55 @@ namespace OpenBirdsOperation
                 if (lblCwMainLive != null)
                 {
                     lblCwMainLive.Location = new Point(50, 41);
-                    lblCwMainLive.Width = Math.Max(250, panelCwLive.Width - 58);
+                    lblCwMainLive.Width = Math.Max(180, panelCwLive.Width - 210);
                 }
                 if (lblCwMainLastHdr != null) lblCwMainLastHdr.Location = new Point(8, 63);
                 if (lblCwMainLast != null)
                 {
                     lblCwMainLast.Location = new Point(50, 61);
-                    lblCwMainLast.Width = Math.Max(250, panelCwLive.Width - 58);
+                    lblCwMainLast.Width = Math.Max(180, panelCwLive.Width - 210);
                 }
 
                 if (RxDataTextBox != null) { RxDataTextBox.Top += 6; RxDataTextBox.Height += 58; }
                 if (panelPongBox != null) { panelPongBox.Top += 6; panelPongBox.Height += 58; }
 
+                int sndRightX = Math.Max(270, panelCwLive.Width - 150);
+
+                btnCwSoundToggle = new Button
+                {
+                    Text = "Sound: ON",
+                    Font = new Font("MS Gothic", 8F, FontStyle.Bold),
+                    Location = new Point(Math.Max(270, panelCwLive.Width - 150), 3),
+                    Size = new Size(142, 19),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                    BackColor = Color.FromArgb(21, 128, 61),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat,
+                    UseVisualStyleBackColor = false
+                };
+                btnCwSoundToggle.FlatAppearance.BorderSize = 0;
+                btnCwSoundToggle.Click += (s, e) =>
+                {
+                    cwSoundEnabled = !cwSoundEnabled;
+                    btnCwSoundToggle.Text = cwSoundEnabled ? "Sound: ON" : "Sound: OFF";
+                    btnCwSoundToggle.BackColor = cwSoundEnabled
+                        ? Color.FromArgb(21, 128, 61)
+                        : Color.FromArgb(71, 85, 105);
+                    if (!cwSoundEnabled)
+                    {
+                        string dump;
+                        while (cwSoundQueue.TryDequeue(out dump)) { }
+                    }
+                };
+                panelCwLive.Controls.Add(btnCwSoundToggle);
+                btnCwSoundToggle.BringToFront();
+
                 cmbSoundProfile = new ComboBox
                 {
                     DropDownStyle = ComboBoxStyle.DropDownList,
-                    Font = new Font("Microsoft Sans Serif", 8F, FontStyle.Bold),
-                    Location = new Point(Math.Max(140, panelCwLive.Width - 266), 19),
-                    Size = new Size(142, 21),
+                    Font = new Font("Microsoft Sans Serif", 7.8F, FontStyle.Bold),
+                    Location = new Point(sndRightX, 23),
+                    Size = new Size(142, 19),
                     Anchor = AnchorStyles.Top | AnchorStyles.Right,
                     BackColor = Color.FromArgb(30, 41, 59),
                     ForeColor = Color.White,
@@ -4242,34 +4307,61 @@ namespace OpenBirdsOperation
                 panelCwLive.Controls.Add(cmbSoundProfile);
                 cmbSoundProfile.BringToFront();
 
-                btnCwSoundToggle = new Button
+                cmbAckSound = new ComboBox
                 {
-                    Text = "Sound: ON",
-                    Font = new Font("MS Gothic", 8F, FontStyle.Bold),
-                    Location = new Point(Math.Max(288, panelCwLive.Width - 118), 19),
-                    Size = new Size(110, 21),
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Font = new Font("Microsoft Sans Serif", 7.8F, FontStyle.Bold),
+                    Location = new Point(sndRightX, 43),
+                    Size = new Size(142, 19),
                     Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                    BackColor = Color.FromArgb(21, 128, 61),
+                    BackColor = Color.FromArgb(20, 83, 45),
                     ForeColor = Color.White,
-                    FlatStyle = FlatStyle.Flat,
-                    UseVisualStyleBackColor = false
+                    FlatStyle = FlatStyle.Flat
                 };
-                btnCwSoundToggle.FlatAppearance.BorderSize = 0;
-                btnCwSoundToggle.Click += (s, e) =>
+                cmbAckSound.Items.AddRange(new object[]
                 {
-                    cwSoundEnabled = !cwSoundEnabled;
-                    btnCwSoundToggle.Text = cwSoundEnabled ? "Sound: ON" : "Sound: OFF";
-                    btnCwSoundToggle.BackColor = cwSoundEnabled
-                        ? Color.FromArgb(21, 128, 61)
-                        : Color.FromArgb(71, 85, 105);
-                    if (!cwSoundEnabled)
-                    {
-                        string dump;
-                        while (cwSoundQueue.TryDequeue(out dump)) { }
-                    }
+                    "ACK: Up Chime",
+                    "ACK: Double Ding",
+                    "ACK: High Beep",
+                    "ACK: Soft Tone",
+                    "ACK: Silent"
+                });
+                cmbAckSound.SelectedIndex = 0;
+                cmbAckSound.SelectedIndexChanged += (s, e) =>
+                {
+                    selectedAckSound = cmbAckSound.SelectedIndex;
+                    EnqueueAckSound(true);
                 };
-                panelCwLive.Controls.Add(btnCwSoundToggle);
-                btnCwSoundToggle.BringToFront();
+                panelCwLive.Controls.Add(cmbAckSound);
+                cmbAckSound.BringToFront();
+
+                cmbNackSound = new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Font = new Font("Microsoft Sans Serif", 7.8F, FontStyle.Bold),
+                    Location = new Point(sndRightX, 63),
+                    Size = new Size(142, 19),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                    BackColor = Color.FromArgb(127, 29, 29),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat
+                };
+                cmbNackSound.Items.AddRange(new object[]
+                {
+                    "NACK: Down Alert",
+                    "NACK: Low Buzz",
+                    "NACK: Triple Beep",
+                    "NACK: Sharp Drop",
+                    "NACK: Silent"
+                });
+                cmbNackSound.SelectedIndex = 0;
+                cmbNackSound.SelectedIndexChanged += (s, e) =>
+                {
+                    selectedNackSound = cmbNackSound.SelectedIndex;
+                    EnqueueNackSound(true);
+                };
+                panelCwLive.Controls.Add(cmbNackSound);
+                cmbNackSound.BringToFront();
             }
 
             this.Controls.Add(lblUlFreqTitle);
@@ -4453,6 +4545,28 @@ namespace OpenBirdsOperation
         };
 
         private const string GmskSoundToken = "__GMSK__";
+        private const string AckSoundToken = "__ACK__";
+        private const string NackSoundToken = "__NACK__";
+
+        private void RecordAckReceived()
+        {
+            DateTime now = DateTime.UtcNow;
+            if ((now - lastAckCountUtc).TotalMilliseconds < 600.0) return;
+            lastAckCountUtc = now;
+            Interlocked.Increment(ref ackReceivedCount);
+            EnqueueAckSound();
+            MarkExcelDirtyAndRefreshCounter();
+        }
+
+        private void RecordNackReceived()
+        {
+            DateTime now = DateTime.UtcNow;
+            if ((now - lastNackCountUtc).TotalMilliseconds < 600.0) return;
+            lastNackCountUtc = now;
+            Interlocked.Increment(ref nackReceivedCount);
+            EnqueueNackSound();
+            MarkExcelDirtyAndRefreshCounter();
+        }
 
         private void EnsureSoundWorkerStarted()
         {
@@ -4488,6 +4602,34 @@ namespace OpenBirdsOperation
             }
         }
 
+        private void EnqueueAckSound(bool forcePreview = false)
+        {
+            if (!cwSoundEnabled || selectedSoundProfile == 4 || selectedAckSound == 4) return;
+            DateTime now = DateTime.UtcNow;
+            if (!forcePreview && (now - lastAckSoundUtc).TotalMilliseconds < 150) return;
+            lastAckSoundUtc = now;
+            EnsureSoundWorkerStarted();
+            if (cwSoundQueue.Count < 64)
+            {
+                cwSoundQueue.Enqueue(AckSoundToken);
+                cwSoundSignal.Set();
+            }
+        }
+
+        private void EnqueueNackSound(bool forcePreview = false)
+        {
+            if (!cwSoundEnabled || selectedSoundProfile == 4 || selectedNackSound == 4) return;
+            DateTime now = DateTime.UtcNow;
+            if (!forcePreview && (now - lastNackSoundUtc).TotalMilliseconds < 150) return;
+            lastNackSoundUtc = now;
+            EnsureSoundWorkerStarted();
+            if (cwSoundQueue.Count < 64)
+            {
+                cwSoundQueue.Enqueue(NackSoundToken);
+                cwSoundSignal.Set();
+            }
+        }
+
         private void PlayMorseWorker()
         {
             while (true)
@@ -4498,9 +4640,11 @@ namespace OpenBirdsOperation
                     try
                     {
                         int profile = selectedSoundProfile;
-                        byte[] wav = (item == GmskSoundToken)
-                            ? BuildGmskWavBytes(profile)
-                            : BuildMorseWavBytes(item, profile);
+                        byte[] wav;
+                        if (item == AckSoundToken) wav = BuildAckWavBytes(selectedAckSound);
+                        else if (item == NackSoundToken) wav = BuildNackWavBytes(selectedNackSound);
+                        else if (item == GmskSoundToken) wav = BuildGmskWavBytes(profile);
+                        else wav = BuildMorseWavBytes(item, profile);
                         if (wav != null && wav.Length > 44)
                         {
                             PlayWavBytes(wav);
@@ -4511,50 +4655,116 @@ namespace OpenBirdsOperation
             }
         }
 
+        private static void AppendToneSamples(List<short> samples, int sampleRate, double hz, int ms, bool decay)
+        {
+            int count = (sampleRate * ms) / 1000;
+            int fade = Math.Min(count / 4, (sampleRate * 6) / 1000);
+            for (int i = 0; i < count; i++)
+            {
+                double env = 1.0;
+                if (i < fade) env = (double)i / fade;
+                else if (decay) env = Math.Exp(-4.5 * i / count);
+                else if (i > count - fade) env = (double)(count - i) / fade;
+                double v = Math.Sin(2.0 * Math.PI * hz * i / sampleRate) * env * 13000.0;
+                samples.Add((short)v);
+            }
+        }
+
+        private static void AppendGapSamples(List<short> samples, int sampleRate, int ms)
+        {
+            int count = (sampleRate * ms) / 1000;
+            for (int i = 0; i < count; i++) samples.Add(0);
+        }
+
+        private static byte[] BuildAckWavBytes(int ackProfile)
+        {
+            if (ackProfile == 4) return null;
+            const int sampleRate = 22050;
+            var samples = new List<short>(8192);
+            if (ackProfile == 1) // Double Ding
+            {
+                AppendToneSamples(samples, sampleRate, 1046.5, 65, true);
+                AppendGapSamples(samples, sampleRate, 25);
+                AppendToneSamples(samples, sampleRate, 1046.5, 110, true);
+            }
+            else if (ackProfile == 2) // High Beep
+            {
+                AppendToneSamples(samples, sampleRate, 1400.0, 115, false);
+            }
+            else if (ackProfile == 3) // Soft Tone
+            {
+                AppendToneSamples(samples, sampleRate, 660.0, 70, false);
+                AppendGapSamples(samples, sampleRate, 15);
+                AppendToneSamples(samples, sampleRate, 880.0, 110, true);
+            }
+            else // Up Chime
+            {
+                AppendToneSamples(samples, sampleRate, 880.0, 65, false);
+                AppendGapSamples(samples, sampleRate, 15);
+                AppendToneSamples(samples, sampleRate, 1318.51, 120, true);
+            }
+            return SamplesToWavBytes(samples, sampleRate);
+        }
+
+        private static byte[] BuildNackWavBytes(int nackProfile)
+        {
+            if (nackProfile == 4) return null;
+            const int sampleRate = 22050;
+            var samples = new List<short>(8192);
+            if (nackProfile == 1) // Low Buzz
+            {
+                AppendToneSamples(samples, sampleRate, 220.0, 95, false);
+                AppendGapSamples(samples, sampleRate, 40);
+                AppendToneSamples(samples, sampleRate, 220.0, 130, false);
+            }
+            else if (nackProfile == 2) // Triple Beep
+            {
+                AppendToneSamples(samples, sampleRate, 440.0, 55, false);
+                AppendGapSamples(samples, sampleRate, 30);
+                AppendToneSamples(samples, sampleRate, 440.0, 55, false);
+                AppendGapSamples(samples, sampleRate, 30);
+                AppendToneSamples(samples, sampleRate, 440.0, 85, true);
+            }
+            else if (nackProfile == 3) // Sharp Drop
+            {
+                AppendToneSamples(samples, sampleRate, 600.0, 75, false);
+                AppendGapSamples(samples, sampleRate, 20);
+                AppendToneSamples(samples, sampleRate, 300.0, 160, true);
+            }
+            else // Down Alert
+            {
+                AppendToneSamples(samples, sampleRate, 520.0, 95, false);
+                AppendGapSamples(samples, sampleRate, 35);
+                AppendToneSamples(samples, sampleRate, 340.0, 150, true);
+            }
+            return SamplesToWavBytes(samples, sampleRate);
+        }
+
         private static byte[] BuildGmskWavBytes(int profile)
         {
             if (profile == 4) return null; // CW Only
             const int sampleRate = 22050;
             var samples = new List<short>(8192);
-            Action<double, int, bool> addTone = (hz, ms, decay) =>
-            {
-                int count = (sampleRate * ms) / 1000;
-                int fade = Math.Min(count / 4, (sampleRate * 6) / 1000);
-                for (int i = 0; i < count; i++)
-                {
-                    double env = 1.0;
-                    if (i < fade) env = (double)i / fade;
-                    else if (decay) env = Math.Exp(-4.5 * i / count);
-                    else if (i > count - fade) env = (double)(count - i) / fade;
-                    double v = Math.Sin(2.0 * Math.PI * hz * i / sampleRate) * env * 13000.0;
-                    samples.Add((short)v);
-                }
-            };
-            Action<int> addGap = (ms) =>
-            {
-                int count = (sampleRate * ms) / 1000;
-                for (int i = 0; i < count; i++) samples.Add(0);
-            };
 
             if (profile == 1) // Soft Beep (600Hz) -> double beep
             {
-                addTone(900.0, 55, false);
-                addGap(35);
-                addTone(900.0, 65, false);
+                AppendToneSamples(samples, sampleRate, 900.0, 55, false);
+                AppendGapSamples(samples, sampleRate, 35);
+                AppendToneSamples(samples, sampleRate, 900.0, 65, false);
             }
             else if (profile == 2) // High Ping (900Hz)
             {
-                addTone(1320.0, 95, true);
+                AppendToneSamples(samples, sampleRate, 1320.0, 95, true);
             }
             else if (profile == 3) // Radio Bell
             {
-                addTone(1046.5, 160, true);
+                AppendToneSamples(samples, sampleRate, 1046.5, 160, true);
             }
             else // Morse + Chime / GMSK Only -> pleasant dual chime
             {
-                addTone(880.0, 65, false);
-                addGap(20);
-                addTone(1174.66, 95, true);
+                AppendToneSamples(samples, sampleRate, 880.0, 65, false);
+                AppendGapSamples(samples, sampleRate, 20);
+                AppendToneSamples(samples, sampleRate, 1174.66, 95, true);
             }
             return SamplesToWavBytes(samples, sampleRate);
         }
@@ -4797,7 +5007,7 @@ namespace OpenBirdsOperation
             {
                 if (c == panelOrgHeader || c == panelCwLive || c == freqLabel ||
                     c == btnThemeToggle || c == btnApplyFreq || c == btnSendPing ||
-                    c == btnCwSoundToggle || c == cmbSoundProfile ||
+                    c == btnCwSoundToggle || c == cmbSoundProfile || c == cmbAckSound || c == cmbNackSound ||
                     c == SaveReceiveDataButton || c == btnSaveAllExcel ||
                     c == btn_clear || c == TransmitButton || c == btnApplyCmdParams ||
                     c == lblPongStatus || c == lblCwMainState)

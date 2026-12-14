@@ -795,7 +795,7 @@ namespace OpenBirdsOperation
             this.receivedPacketsLabel.Name = "receivedPacketsLabel";
             this.receivedPacketsLabel.Size = new System.Drawing.Size(250, 16);
             this.receivedPacketsLabel.TabIndex = 41;
-            this.receivedPacketsLabel.Text = "AX.25: 0 | CW: 0 | Lost: 0";
+            this.receivedPacketsLabel.Text = "AX.25: 0 | ACK: 0 | NACK: 0 | CW: 0 | Lost: 0";
             // 
             // mainTabControl
             // 
