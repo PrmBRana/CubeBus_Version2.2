@@ -202,15 +202,14 @@ namespace OpenBirdsOperation
             // 
             // Command_HEX
             // 
-            this.Command_HEX.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
+            this.Command_HEX.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)));
             this.Command_HEX.Font = new System.Drawing.Font("MS Gothic", 12.75F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(128)));
             this.Command_HEX.InsertKeyMode = System.Windows.Forms.InsertKeyMode.Overwrite;
             this.Command_HEX.Location = new System.Drawing.Point(159, 108);
             this.Command_HEX.Margin = new System.Windows.Forms.Padding(2);
             this.Command_HEX.Mask = ">AA AA AA AA AA AA AA AA AA AA AA AA AA";
             this.Command_HEX.Name = "Command_HEX";
-            this.Command_HEX.Size = new System.Drawing.Size(583, 24);
+            this.Command_HEX.Size = new System.Drawing.Size(390, 24);
             this.Command_HEX.TabIndex = 2;
             this.Command_HEX.Text = "00000000000000000000000000";
             this.Command_HEX.MaskInputRejected += new System.Windows.Forms.MaskInputRejectedEventHandler(this.Command_HEX_MaskInputRejected);
@@ -220,7 +219,7 @@ namespace OpenBirdsOperation
             // 
             this.CommandLabel.AutoSize = true;
             this.CommandLabel.Cursor = System.Windows.Forms.Cursors.Default;
-            this.CommandLabel.Font = new System.Drawing.Font("MS UI Gothic", 15F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(128)));
+            this.CommandLabel.Font = new System.Drawing.Font("MS UI Gothic", 14.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(128)));
             this.CommandLabel.Location = new System.Drawing.Point(8, 111);
             this.CommandLabel.Margin = new System.Windows.Forms.Padding(2, 0, 2, 0);
             this.CommandLabel.Name = "CommandLabel";
@@ -231,7 +230,7 @@ namespace OpenBirdsOperation
             // cmbAddrPreset
             // 
             this.cmbAddrPreset.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
-            this.cmbAddrPreset.Font = new System.Drawing.Font("Microsoft Sans Serif", 8F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.cmbAddrPreset.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.cmbAddrPreset.FormattingEnabled = true;
             this.cmbAddrPreset.Items.AddRange(new object[] {
             "Custom",
@@ -248,33 +247,33 @@ namespace OpenBirdsOperation
             "RSV (07A00000)",
             "Flags (07C00000)",
             "Size (07E00000)"});
-            this.cmbAddrPreset.Location = new System.Drawing.Point(8, 139);
+            this.cmbAddrPreset.Location = new System.Drawing.Point(8, 137);
             this.cmbAddrPreset.Name = "cmbAddrPreset";
-            this.cmbAddrPreset.Size = new System.Drawing.Size(116, 21);
+            this.cmbAddrPreset.Size = new System.Drawing.Size(138, 25);
             this.cmbAddrPreset.TabIndex = 57;
             this.cmbAddrPreset.SelectedIndexChanged += new System.EventHandler(this.cmbAddrPreset_SelectedIndexChanged);
             // 
             // lblSkipPkts
             // 
             this.lblSkipPkts.AutoSize = true;
-            this.lblSkipPkts.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.2F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.lblSkipPkts.Location = new System.Drawing.Point(127, 143);
+            this.lblSkipPkts.Font = new System.Drawing.Font("Microsoft Sans Serif", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblSkipPkts.Location = new System.Drawing.Point(152, 141);
             this.lblSkipPkts.Name = "lblSkipPkts";
-            this.lblSkipPkts.Size = new System.Drawing.Size(34, 13);
+            this.lblSkipPkts.Size = new System.Drawing.Size(40, 16);
             this.lblSkipPkts.TabIndex = 58;
             this.lblSkipPkts.Text = "Skip:";
             // 
             // numSkipPackets
             // 
-            this.numSkipPackets.Font = new System.Drawing.Font("Consolas", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.numSkipPackets.Location = new System.Drawing.Point(161, 139);
+            this.numSkipPackets.Font = new System.Drawing.Font("Consolas", 10.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.numSkipPackets.Location = new System.Drawing.Point(194, 137);
             this.numSkipPackets.Maximum = new decimal(new int[] {
             131071,
             0,
             0,
             0});
             this.numSkipPackets.Name = "numSkipPackets";
-            this.numSkipPackets.Size = new System.Drawing.Size(54, 22);
+            this.numSkipPackets.Size = new System.Drawing.Size(64, 25);
             this.numSkipPackets.TabIndex = 59;
             this.numSkipPackets.ValueChanged += new System.EventHandler(this.numSkipPackets_ValueChanged);
             this.numSkipPackets.TextChanged += new System.EventHandler(this.numSkipPackets_TextChanged);
@@ -282,20 +281,20 @@ namespace OpenBirdsOperation
             // lblStartAddr
             // 
             this.lblStartAddr.AutoSize = true;
-            this.lblStartAddr.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.2F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.lblStartAddr.Location = new System.Drawing.Point(218, 143);
+            this.lblStartAddr.Font = new System.Drawing.Font("Microsoft Sans Serif", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblStartAddr.Location = new System.Drawing.Point(264, 141);
             this.lblStartAddr.Name = "lblStartAddr";
-            this.lblStartAddr.Size = new System.Drawing.Size(35, 13);
+            this.lblStartAddr.Size = new System.Drawing.Size(64, 16);
             this.lblStartAddr.TabIndex = 60;
-            this.lblStartAddr.Text = "Addr:";
+            this.lblStartAddr.Text = "Address:";
             // 
             // txtStartAddr
             // 
-            this.txtStartAddr.Font = new System.Drawing.Font("Consolas", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.txtStartAddr.Location = new System.Drawing.Point(253, 139);
+            this.txtStartAddr.Font = new System.Drawing.Font("Consolas", 10.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.txtStartAddr.Location = new System.Drawing.Point(330, 137);
             this.txtStartAddr.MaxLength = 14;
             this.txtStartAddr.Name = "txtStartAddr";
-            this.txtStartAddr.Size = new System.Drawing.Size(72, 22);
+            this.txtStartAddr.Size = new System.Drawing.Size(88, 25);
             this.txtStartAddr.TabIndex = 61;
             this.txtStartAddr.Text = "00000000";
             this.txtStartAddr.TextChanged += new System.EventHandler(this.txtStartAddr_TextChanged);
@@ -304,24 +303,24 @@ namespace OpenBirdsOperation
             // lblPktCount
             // 
             this.lblPktCount.AutoSize = true;
-            this.lblPktCount.Font = new System.Drawing.Font("Microsoft Sans Serif", 8F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.lblPktCount.Location = new System.Drawing.Point(328, 143);
+            this.lblPktCount.Font = new System.Drawing.Font("Microsoft Sans Serif", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblPktCount.Location = new System.Drawing.Point(424, 141);
             this.lblPktCount.Name = "lblPktCount";
-            this.lblPktCount.Size = new System.Drawing.Size(64, 13);
+            this.lblPktCount.Size = new System.Drawing.Size(96, 16);
             this.lblPktCount.TabIndex = 62;
-            this.lblPktCount.Text = "Pkts(Dec):";
+            this.lblPktCount.Text = "Packets(Dec):";
             // 
             // numPacketCount
             // 
-            this.numPacketCount.Font = new System.Drawing.Font("Consolas", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.numPacketCount.Location = new System.Drawing.Point(393, 139);
+            this.numPacketCount.Font = new System.Drawing.Font("Consolas", 10.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.numPacketCount.Location = new System.Drawing.Point(524, 137);
             this.numPacketCount.Maximum = new decimal(new int[] {
             65535,
             0,
             0,
             0});
             this.numPacketCount.Name = "numPacketCount";
-            this.numPacketCount.Size = new System.Drawing.Size(56, 22);
+            this.numPacketCount.Size = new System.Drawing.Size(66, 25);
             this.numPacketCount.TabIndex = 63;
             this.numPacketCount.ValueChanged += new System.EventHandler(this.numPacketCount_ValueChanged);
             this.numPacketCount.TextChanged += new System.EventHandler(this.numPacketCount_TextChanged);
@@ -329,11 +328,11 @@ namespace OpenBirdsOperation
             // lblPktHexPreview
             // 
             this.lblPktHexPreview.AutoSize = true;
-            this.lblPktHexPreview.Font = new System.Drawing.Font("Consolas", 8.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.lblPktHexPreview.Font = new System.Drawing.Font("Consolas", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.lblPktHexPreview.ForeColor = System.Drawing.Color.FromArgb(((int)(((byte)(29)))), ((int)(((byte)(78)))), ((int)(((byte)(216)))));
-            this.lblPktHexPreview.Location = new System.Drawing.Point(451, 143);
+            this.lblPktHexPreview.Location = new System.Drawing.Point(594, 141);
             this.lblPktHexPreview.Name = "lblPktHexPreview";
-            this.lblPktHexPreview.Size = new System.Drawing.Size(92, 14);
+            this.lblPktHexPreview.Size = new System.Drawing.Size(92, 16);
             this.lblPktHexPreview.TabIndex = 64;
             this.lblPktHexPreview.Text = "0 [00 00]";
             // 
@@ -342,11 +341,11 @@ namespace OpenBirdsOperation
             this.btnApplyCmdParams.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(29)))), ((int)(((byte)(78)))), ((int)(((byte)(216)))));
             this.btnApplyCmdParams.Cursor = System.Windows.Forms.Cursors.Hand;
             this.btnApplyCmdParams.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
-            this.btnApplyCmdParams.Font = new System.Drawing.Font("Microsoft Sans Serif", 8.2F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btnApplyCmdParams.Font = new System.Drawing.Font("Microsoft Sans Serif", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
             this.btnApplyCmdParams.ForeColor = System.Drawing.Color.White;
-            this.btnApplyCmdParams.Location = new System.Drawing.Point(546, 138);
+            this.btnApplyCmdParams.Location = new System.Drawing.Point(688, 136);
             this.btnApplyCmdParams.Name = "btnApplyCmdParams";
-            this.btnApplyCmdParams.Size = new System.Drawing.Size(54, 24);
+            this.btnApplyCmdParams.Size = new System.Drawing.Size(70, 27);
             this.btnApplyCmdParams.TabIndex = 65;
             this.btnApplyCmdParams.Text = "Apply";
             this.btnApplyCmdParams.UseVisualStyleBackColor = false;
@@ -663,15 +662,14 @@ namespace OpenBirdsOperation
             // 
             // SatelliteNameComboBox
             // 
-            this.SatelliteNameComboBox.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
-            | System.Windows.Forms.AnchorStyles.Right)));
+            this.SatelliteNameComboBox.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left)));
             this.SatelliteNameComboBox.DropDownStyle = System.Windows.Forms.ComboBoxStyle.DropDownList;
             this.SatelliteNameComboBox.Font = new System.Drawing.Font("MS UI Gothic", 19.8F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(128)));
             this.SatelliteNameComboBox.FormattingEnabled = true;
             this.SatelliteNameComboBox.Location = new System.Drawing.Point(11, 52);
             this.SatelliteNameComboBox.Margin = new System.Windows.Forms.Padding(2);
             this.SatelliteNameComboBox.Name = "SatelliteNameComboBox";
-            this.SatelliteNameComboBox.Size = new System.Drawing.Size(322, 34);
+            this.SatelliteNameComboBox.Size = new System.Drawing.Size(340, 34);
             this.SatelliteNameComboBox.TabIndex = 29;
             this.SatelliteNameComboBox.SelectedIndexChanged += new System.EventHandler(this.SatelliteNameComboBox_SelectedIndexChanged);
             // 
@@ -679,7 +677,7 @@ namespace OpenBirdsOperation
             // 
             this.label3.AutoSize = true;
             this.label3.Cursor = System.Windows.Forms.Cursors.Default;
-            this.label3.Font = new System.Drawing.Font("MS UI Gothic", 15F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(128)));
+            this.label3.Font = new System.Drawing.Font("MS UI Gothic", 14.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(128)));
             this.label3.Location = new System.Drawing.Point(8, 23);
             this.label3.Margin = new System.Windows.Forms.Padding(2, 0, 2, 0);
             this.label3.Name = "label3";
@@ -871,11 +869,11 @@ namespace OpenBirdsOperation
             // 
             // btn_LOG
             // 
-            this.btn_LOG.Font = new System.Drawing.Font("Microsoft Sans Serif", 7.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.btn_LOG.Location = new System.Drawing.Point(673, 211);
+            this.btn_LOG.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btn_LOG.Location = new System.Drawing.Point(828, 206);
             this.btn_LOG.Margin = new System.Windows.Forms.Padding(2);
             this.btn_LOG.Name = "btn_LOG";
-            this.btn_LOG.Size = new System.Drawing.Size(68, 22);
+            this.btn_LOG.Size = new System.Drawing.Size(74, 27);
             this.btn_LOG.TabIndex = 52;
             this.btn_LOG.Text = "LOG";
             this.btn_LOG.UseVisualStyleBackColor = true;
@@ -883,11 +881,11 @@ namespace OpenBirdsOperation
             // 
             // btn_digipeater_parser
             // 
-            this.btn_digipeater_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 7.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.btn_digipeater_parser.Location = new System.Drawing.Point(598, 211);
+            this.btn_digipeater_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btn_digipeater_parser.Location = new System.Drawing.Point(728, 206);
             this.btn_digipeater_parser.Margin = new System.Windows.Forms.Padding(2);
             this.btn_digipeater_parser.Name = "btn_digipeater_parser";
-            this.btn_digipeater_parser.Size = new System.Drawing.Size(72, 22);
+            this.btn_digipeater_parser.Size = new System.Drawing.Size(94, 27);
             this.btn_digipeater_parser.TabIndex = 51;
             this.btn_digipeater_parser.Text = "Digipeater";
             this.btn_digipeater_parser.UseVisualStyleBackColor = true;
@@ -909,11 +907,11 @@ namespace OpenBirdsOperation
             // 
             // button_epdm_parser
             // 
-            this.button_epdm_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 7.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.button_epdm_parser.Location = new System.Drawing.Point(452, 211);
+            this.button_epdm_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.button_epdm_parser.Location = new System.Drawing.Point(538, 206);
             this.button_epdm_parser.Margin = new System.Windows.Forms.Padding(2);
             this.button_epdm_parser.Name = "button_epdm_parser";
-            this.button_epdm_parser.Size = new System.Drawing.Size(62, 22);
+            this.button_epdm_parser.Size = new System.Drawing.Size(74, 27);
             this.button_epdm_parser.TabIndex = 49;
             this.button_epdm_parser.Text = "EPDM";
             this.button_epdm_parser.UseVisualStyleBackColor = true;
@@ -921,11 +919,11 @@ namespace OpenBirdsOperation
             // 
             // button_cw_decoder
             // 
-            this.button_cw_decoder.Font = new System.Drawing.Font("Microsoft Sans Serif", 7.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.button_cw_decoder.Location = new System.Drawing.Point(517, 211);
+            this.button_cw_decoder.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.button_cw_decoder.Location = new System.Drawing.Point(618, 206);
             this.button_cw_decoder.Margin = new System.Windows.Forms.Padding(2);
             this.button_cw_decoder.Name = "button_cw_decoder";
-            this.button_cw_decoder.Size = new System.Drawing.Size(78, 22);
+            this.button_cw_decoder.Size = new System.Drawing.Size(104, 27);
             this.button_cw_decoder.TabIndex = 50;
             this.button_cw_decoder.Text = "CW Decoder";
             this.button_cw_decoder.UseVisualStyleBackColor = true;
@@ -933,11 +931,11 @@ namespace OpenBirdsOperation
             // 
             // button_adcs_parser
             // 
-            this.button_adcs_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 7.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.button_adcs_parser.Location = new System.Drawing.Point(387, 211);
+            this.button_adcs_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.button_adcs_parser.Location = new System.Drawing.Point(458, 206);
             this.button_adcs_parser.Margin = new System.Windows.Forms.Padding(2);
             this.button_adcs_parser.Name = "button_adcs_parser";
-            this.button_adcs_parser.Size = new System.Drawing.Size(62, 22);
+            this.button_adcs_parser.Size = new System.Drawing.Size(74, 27);
             this.button_adcs_parser.TabIndex = 48;
             this.button_adcs_parser.Text = "ADCS";
             this.button_adcs_parser.UseVisualStyleBackColor = true;
@@ -945,11 +943,11 @@ namespace OpenBirdsOperation
             // 
             // button_camera_parser
             // 
-            this.button_camera_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 7.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.button_camera_parser.Location = new System.Drawing.Point(318, 211);
+            this.button_camera_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.button_camera_parser.Location = new System.Drawing.Point(372, 206);
             this.button_camera_parser.Margin = new System.Windows.Forms.Padding(2);
             this.button_camera_parser.Name = "button_camera_parser";
-            this.button_camera_parser.Size = new System.Drawing.Size(66, 22);
+            this.button_camera_parser.Size = new System.Drawing.Size(80, 27);
             this.button_camera_parser.TabIndex = 47;
             this.button_camera_parser.Text = "Camera";
             this.button_camera_parser.UseVisualStyleBackColor = true;
@@ -957,11 +955,11 @@ namespace OpenBirdsOperation
             // 
             // button_hk_data_parser
             // 
-            this.button_hk_data_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 7.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.button_hk_data_parser.Location = new System.Drawing.Point(249, 211);
+            this.button_hk_data_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.button_hk_data_parser.Location = new System.Drawing.Point(284, 206);
             this.button_hk_data_parser.Margin = new System.Windows.Forms.Padding(2);
             this.button_hk_data_parser.Name = "button_hk_data_parser";
-            this.button_hk_data_parser.Size = new System.Drawing.Size(66, 22);
+            this.button_hk_data_parser.Size = new System.Drawing.Size(82, 27);
             this.button_hk_data_parser.TabIndex = 46;
             this.button_hk_data_parser.Text = "HK Data";
             this.button_hk_data_parser.UseVisualStyleBackColor = true;
@@ -969,11 +967,11 @@ namespace OpenBirdsOperation
             // 
             // btn_beacon_parser
             // 
-            this.btn_beacon_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 7.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.btn_beacon_parser.Location = new System.Drawing.Point(180, 211);
+            this.btn_beacon_parser.Font = new System.Drawing.Font("Microsoft Sans Serif", 9F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.btn_beacon_parser.Location = new System.Drawing.Point(200, 206);
             this.btn_beacon_parser.Margin = new System.Windows.Forms.Padding(2);
             this.btn_beacon_parser.Name = "btn_beacon_parser";
-            this.btn_beacon_parser.Size = new System.Drawing.Size(66, 22);
+            this.btn_beacon_parser.Size = new System.Drawing.Size(78, 27);
             this.btn_beacon_parser.TabIndex = 45;
             this.btn_beacon_parser.Text = "Beacon";
             this.btn_beacon_parser.UseVisualStyleBackColor = true;
@@ -1347,7 +1345,7 @@ namespace OpenBirdsOperation
             this.RefleshButton.Name = "RefleshButton";
             this.RefleshButton.Size = new System.Drawing.Size(115, 73);
             this.RefleshButton.TabIndex = 46;
-            this.RefleshButton.Text = "Reflesh\r\nCOM port";
+            this.RefleshButton.Text = "Refresh\r\nCOM port";
             this.RefleshButton.UseVisualStyleBackColor = true;
             this.RefleshButton.Click += new System.EventHandler(this.RefleshButton_Click);
             // 
@@ -1925,7 +1923,7 @@ namespace OpenBirdsOperation
             this.Controls.Add(this.pictureBox1);
             try { this.Icon = ((System.Drawing.Icon)(resources.GetObject("$this.Icon"))); } catch { }
             this.Margin = new System.Windows.Forms.Padding(2);
-            this.MinimumSize = new System.Drawing.Size(801, 719);
+            this.MinimumSize = new System.Drawing.Size(976, 719);
             this.Name = "operationMain";
             this.Text = "अन्तरिक्ष प्रतिष्ठान नेपाल | Antarikchya Pratisthan Nepal - GS";
             this.FormClosing += new System.Windows.Forms.FormClosingEventHandler(this.MainForm_FormClosing);

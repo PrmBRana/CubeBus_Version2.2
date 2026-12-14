@@ -2272,7 +2272,7 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
       if (!expect_logs && !expect_photos)
         {
           /* Delete camera payload flash command (0xCD): allow ADCS/CAM to execute */
-          usleep(1000000);
+          usleep(3500000);
           close(fd);
           storage_set_hold_mount(false);
           storage_rb_flush();
@@ -4261,11 +4261,19 @@ static const char *rsv_cmd_name(const uint8_t *cmd13)
     {
       return "CAMERA";
     }
-  if (cmd13[1] == CMD_TYPE_ADCS)
+  if (cmd13[1] == 0x09U)
+    {
+      return "CAM_VGA";
+    }
+  if (cmd13[1] == 0x0AU)
+    {
+      return "CAM_QVGA";
+    }
+  if (cmd13[1] == CMD_TYPE_ADCS || cmd13[1] == 0x06U)
     {
       return "ADCS";
     }
-  if (cmd13[1] == CMD_TYPE_EPDM)
+  if (cmd13[1] == CMD_TYPE_EPDM || cmd13[1] == 0x07U || cmd13[1] == 0x08U)
     {
       return "EPDM";
     }

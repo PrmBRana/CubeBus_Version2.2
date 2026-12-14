@@ -1933,12 +1933,28 @@ static void EPDM_StopMission(void)
 /*  Camera Mission Control                                            */
 /* ================================================================== */
 
-static void Camera_StartCapture(void)
+static uint8_t s_cam_trigger_cmd[3] = { CAM_COMMAND, 0u, 0u };
+static uint8_t s_cam_trigger_len    = 1u;
+static uint8_t s_cam_fetch_buf[3]   = { 0u, 0u, 0u };
+static uint8_t s_cam_fetch_idx      = 0u;
+
+static void Camera_StartCaptureWithCmd(const uint8_t *cmd, uint8_t len)
 {
   if (cam_active || cam_draining)
     {
       cam_busy_pending = 1;
       return;
+    }
+
+  if (cmd != NULL && len >= 1u && len <= 3u)
+    {
+      memcpy(s_cam_trigger_cmd, cmd, len);
+      s_cam_trigger_len = len;
+    }
+  else
+    {
+      s_cam_trigger_cmd[0] = CAM_COMMAND;
+      s_cam_trigger_len    = 1u;
     }
 
   cam_head                = 0;
@@ -1983,6 +1999,30 @@ static void Camera_StartCapture(void)
   last_cam_trigger_tick = cam_start_tick;
   last_cam_rx_tick      = cam_start_tick;
   cam_start_log_pending = 1;
+}
+
+static void Camera_StartCapture(void)
+{
+  const uint8_t ca = CAM_COMMAND;
+  Camera_StartCaptureWithCmd(&ca, 1u);
+}
+
+static void Camera_DeletePayload(void)
+{
+  if (cam_active || cam_draining || g_fd_uart8 < 0)
+    {
+      return;
+    }
+
+  Debug_Printf("[CAM] Delete stored payload (0xCD) -> powering camera...\r\n");
+  stm32_gpiowrite(GPIO_EN_CAM, true);
+  usleep(CAM_BOOT_DELAY_MS * 1000u);
+  uart_flush_rx(g_fd_uart8);
+  const uint8_t cd = 0xCDu;
+  uart_write_all(g_fd_uart8, &cd, 1u, 50u);
+  usleep(2500000u);
+  stm32_gpiowrite(GPIO_EN_CAM, false);
+  Debug_Printf("[CAM] Delete stored payload (0xCD) done -> PB12 LOW\r\n");
 }
 
 static void Camera_StopCapture(void)
@@ -2617,13 +2657,39 @@ int main(int argc, FAR char *argv[])
                     cmd_frame_idx        = 1;
                     cmd_frame_last_tick  = get_tick_ms();
                   }
-                else if (rx_b == CAM_COMMAND)
+                else if (s_cam_fetch_idx > 0u)
+                  {
+                    s_cam_fetch_buf[s_cam_fetch_idx++] = rx_b;
+                    if (s_cam_fetch_idx >= 3u)
+                      {
+                        s_cam_fetch_idx = 0u;
+                        Camera_StartCaptureWithCmd(s_cam_fetch_buf, 3u);
+                      }
+                  }
+                else if (rx_b == CAM_COMMAND || rx_b == 0xCEu || rx_b == 0xCBu)
                   {
                     cam_ascii_match_idx  = 0;
                     epdm_ascii_match_idx = 0;
                     adcs_ascii_match_idx = 0;
                     handshake_match_idx  = 0;
-                    Camera_StartCapture();
+                    Camera_StartCaptureWithCmd(&rx_b, 1u);
+                  }
+                else if (rx_b == 0xCDu)
+                  {
+                    cam_ascii_match_idx  = 0;
+                    epdm_ascii_match_idx = 0;
+                    adcs_ascii_match_idx = 0;
+                    handshake_match_idx  = 0;
+                    Camera_DeletePayload();
+                  }
+                else if (rx_b == 0xCCu)
+                  {
+                    cam_ascii_match_idx  = 0;
+                    epdm_ascii_match_idx = 0;
+                    adcs_ascii_match_idx = 0;
+                    handshake_match_idx  = 0;
+                    s_cam_fetch_buf[0]   = rx_b;
+                    s_cam_fetch_idx      = 1u;
                   }
                 else if (rx_b == EPDM_COMMAND)
                   {
@@ -2732,11 +2798,11 @@ int main(int argc, FAR char *argv[])
                               ? CAM_BOOT_DELAY_MS : CAM_TRIGGER_RETRY_MS;
           if ((uint32_t)(now_tick - last_cam_trigger_tick) >= wait_ms)
             {
-              uint8_t trigger_cmd = CAM_COMMAND;
-              uart_write_all(g_fd_uart8, &trigger_cmd, 1u, 50u);
+              uart_write_all(g_fd_uart8, s_cam_trigger_cmd, s_cam_trigger_len, 50u);
               last_cam_trigger_tick = now_tick;
               cam_trigger_count++;
-              Debug_Printf("[CAM] Sent 0xCA trigger to camera (#%lu)\r\n",
+              Debug_Printf("[CAM] Sent 0x%02X (%uB) trigger to camera (#%lu)\r\n",
+                           s_cam_trigger_cmd[0], (unsigned)s_cam_trigger_len,
                            (unsigned long)cam_trigger_count);
             }
         }

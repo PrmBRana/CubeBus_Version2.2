@@ -71,10 +71,10 @@ namespace OpenBirdsOperation
             this.mTBoxDpSourceCallSign.BackColor = System.Drawing.SystemColors.Window;
             this.mTBoxDpSourceCallSign.Cursor = System.Windows.Forms.Cursors.IBeam;
             this.mTBoxDpSourceCallSign.Font = new System.Drawing.Font("MS Gothic", 13.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.mTBoxDpSourceCallSign.Location = new System.Drawing.Point(226, 14);
+            this.mTBoxDpSourceCallSign.Location = new System.Drawing.Point(210, 14);
             this.mTBoxDpSourceCallSign.Mask = ">CCCCCCC";
             this.mTBoxDpSourceCallSign.Name = "mTBoxDpSourceCallSign";
-            this.mTBoxDpSourceCallSign.Size = new System.Drawing.Size(93, 25);
+            this.mTBoxDpSourceCallSign.Size = new System.Drawing.Size(102, 25);
             this.mTBoxDpSourceCallSign.TabIndex = 0;
             this.mTBoxDpSourceCallSign.TextChanged += new System.EventHandler(this.mTBoxDpSourceCallSign_TextChanged_1);
             // 
@@ -101,13 +101,18 @@ namespace OpenBirdsOperation
             // button_send_dp_cmd
             // 
             this.button_send_dp_cmd.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
-            this.button_send_dp_cmd.Font = new System.Drawing.Font("MS UI Gothic", 12F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.button_send_dp_cmd.Location = new System.Drawing.Point(392, 14);
+            this.button_send_dp_cmd.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(30)))), ((int)(((byte)(64)))), ((int)(((byte)(175)))));
+            this.button_send_dp_cmd.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(148)))), ((int)(((byte)(163)))), ((int)(((byte)(184)))));
+            this.button_send_dp_cmd.FlatAppearance.BorderSize = 1;
+            this.button_send_dp_cmd.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
+            this.button_send_dp_cmd.Font = new System.Drawing.Font("MS UI Gothic", 13F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.button_send_dp_cmd.ForeColor = System.Drawing.Color.White;
+            this.button_send_dp_cmd.Location = new System.Drawing.Point(412, 14);
             this.button_send_dp_cmd.Name = "button_send_dp_cmd";
-            this.button_send_dp_cmd.Size = new System.Drawing.Size(94, 73);
+            this.button_send_dp_cmd.Size = new System.Drawing.Size(150, 72);
             this.button_send_dp_cmd.TabIndex = 4;
             this.button_send_dp_cmd.Text = "SEND";
-            this.button_send_dp_cmd.UseVisualStyleBackColor = true;
+            this.button_send_dp_cmd.UseVisualStyleBackColor = false;
             this.button_send_dp_cmd.Click += new System.EventHandler(this.button_send_dp_cmd_Click_1);
             // 
             // rTBox_digipeater_raw_data
@@ -115,57 +120,73 @@ namespace OpenBirdsOperation
             this.rTBox_digipeater_raw_data.Anchor = ((System.Windows.Forms.AnchorStyles)((((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Bottom) 
             | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
-            this.rTBox_digipeater_raw_data.Location = new System.Drawing.Point(16, 151);
+            this.rTBox_digipeater_raw_data.Location = new System.Drawing.Point(14, 152);
             this.rTBox_digipeater_raw_data.Name = "rTBox_digipeater_raw_data";
-            this.rTBox_digipeater_raw_data.Size = new System.Drawing.Size(470, 281);
+            this.rTBox_digipeater_raw_data.Size = new System.Drawing.Size(548, 296);
             this.rTBox_digipeater_raw_data.TabIndex = 5;
             this.rTBox_digipeater_raw_data.Text = "";
             // 
             // button_clear_dp_rtBox
             // 
             this.button_clear_dp_rtBox.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)));
+            this.button_clear_dp_rtBox.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(71)))), ((int)(((byte)(85)))), ((int)(((byte)(105)))));
+            this.button_clear_dp_rtBox.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(148)))), ((int)(((byte)(163)))), ((int)(((byte)(184)))));
+            this.button_clear_dp_rtBox.FlatAppearance.BorderSize = 1;
+            this.button_clear_dp_rtBox.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.button_clear_dp_rtBox.Font = new System.Drawing.Font("MS UI Gothic", 10.8F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.button_clear_dp_rtBox.Location = new System.Drawing.Point(26, 438);
+            this.button_clear_dp_rtBox.ForeColor = System.Drawing.Color.White;
+            this.button_clear_dp_rtBox.Location = new System.Drawing.Point(14, 456);
             this.button_clear_dp_rtBox.Name = "button_clear_dp_rtBox";
-            this.button_clear_dp_rtBox.Size = new System.Drawing.Size(94, 37);
+            this.button_clear_dp_rtBox.Size = new System.Drawing.Size(110, 36);
             this.button_clear_dp_rtBox.TabIndex = 6;
             this.button_clear_dp_rtBox.Text = "Clear";
-            this.button_clear_dp_rtBox.UseVisualStyleBackColor = true;
+            this.button_clear_dp_rtBox.UseVisualStyleBackColor = false;
             this.button_clear_dp_rtBox.Click += new System.EventHandler(this.button_clear_dp_rtBox_Click_1);
             // 
             // button_save_dp_rtBox
             // 
             this.button_save_dp_rtBox.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Right)));
+            this.button_save_dp_rtBox.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(21)))), ((int)(((byte)(128)))), ((int)(((byte)(61)))));
+            this.button_save_dp_rtBox.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(148)))), ((int)(((byte)(163)))), ((int)(((byte)(184)))));
+            this.button_save_dp_rtBox.FlatAppearance.BorderSize = 1;
+            this.button_save_dp_rtBox.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.button_save_dp_rtBox.Font = new System.Drawing.Font("MS UI Gothic", 10.8F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.button_save_dp_rtBox.Location = new System.Drawing.Point(381, 438);
+            this.button_save_dp_rtBox.ForeColor = System.Drawing.Color.White;
+            this.button_save_dp_rtBox.Location = new System.Drawing.Point(452, 456);
             this.button_save_dp_rtBox.Name = "button_save_dp_rtBox";
-            this.button_save_dp_rtBox.Size = new System.Drawing.Size(94, 37);
+            this.button_save_dp_rtBox.Size = new System.Drawing.Size(110, 36);
             this.button_save_dp_rtBox.TabIndex = 7;
             this.button_save_dp_rtBox.Text = "Save";
-            this.button_save_dp_rtBox.UseVisualStyleBackColor = true;
+            this.button_save_dp_rtBox.UseVisualStyleBackColor = false;
             this.button_save_dp_rtBox.Click += new System.EventHandler(this.button_save_dp_rtBox_Click_1);
             // 
             // button_cancel_dp_dialog
             // 
             this.button_cancel_dp_dialog.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left) 
             | System.Windows.Forms.AnchorStyles.Right)));
+            this.button_cancel_dp_dialog.BackColor = System.Drawing.Color.FromArgb(((int)(((byte)(100)))), ((int)(((byte)(116)))), ((int)(((byte)(139)))));
+            this.button_cancel_dp_dialog.FlatAppearance.BorderColor = System.Drawing.Color.FromArgb(((int)(((byte)(148)))), ((int)(((byte)(163)))), ((int)(((byte)(184)))));
+            this.button_cancel_dp_dialog.FlatAppearance.BorderSize = 1;
+            this.button_cancel_dp_dialog.FlatStyle = System.Windows.Forms.FlatStyle.Flat;
             this.button_cancel_dp_dialog.Font = new System.Drawing.Font("MS UI Gothic", 10.8F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.button_cancel_dp_dialog.Location = new System.Drawing.Point(208, 438);
+            this.button_cancel_dp_dialog.ForeColor = System.Drawing.Color.White;
+            this.button_cancel_dp_dialog.Location = new System.Drawing.Point(233, 456);
             this.button_cancel_dp_dialog.Name = "button_cancel_dp_dialog";
-            this.button_cancel_dp_dialog.Size = new System.Drawing.Size(94, 37);
+            this.button_cancel_dp_dialog.Size = new System.Drawing.Size(110, 36);
             this.button_cancel_dp_dialog.TabIndex = 8;
             this.button_cancel_dp_dialog.Text = "Cancel";
-            this.button_cancel_dp_dialog.UseVisualStyleBackColor = true;
+            this.button_cancel_dp_dialog.UseVisualStyleBackColor = false;
             this.button_cancel_dp_dialog.Click += new System.EventHandler(this.button_cancel_dp_dialog_Click_1);
             // 
             // pictureBox1
             // 
+            this.pictureBox1.BackColor = System.Drawing.Color.Transparent;
             this.pictureBox1.BackgroundImage = ((System.Drawing.Image)(resources.GetObject("pictureBox1.BackgroundImage")));
             this.pictureBox1.Image = ((System.Drawing.Image)(resources.GetObject("pictureBox1.Image")));
             this.pictureBox1.InitialImage = ((System.Drawing.Image)(resources.GetObject("pictureBox1.InitialImage")));
-            this.pictureBox1.Location = new System.Drawing.Point(327, 12);
+            this.pictureBox1.Location = new System.Drawing.Point(332, 12);
             this.pictureBox1.Name = "pictureBox1";
-            this.pictureBox1.Size = new System.Drawing.Size(49, 46);
+            this.pictureBox1.Size = new System.Drawing.Size(56, 52);
             this.pictureBox1.SizeMode = System.Windows.Forms.PictureBoxSizeMode.Zoom;
             this.pictureBox1.TabIndex = 9;
             this.pictureBox1.TabStop = false;
@@ -185,10 +206,10 @@ namespace OpenBirdsOperation
             this.mTBoxDpDestiCallSign.BackColor = System.Drawing.SystemColors.Window;
             this.mTBoxDpDestiCallSign.Cursor = System.Windows.Forms.Cursors.IBeam;
             this.mTBoxDpDestiCallSign.Font = new System.Drawing.Font("MS Gothic", 13.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.mTBoxDpDestiCallSign.Location = new System.Drawing.Point(226, 48);
+            this.mTBoxDpDestiCallSign.Location = new System.Drawing.Point(210, 48);
             this.mTBoxDpDestiCallSign.Mask = ">CCCCCCC";
             this.mTBoxDpDestiCallSign.Name = "mTBoxDpDestiCallSign";
-            this.mTBoxDpDestiCallSign.Size = new System.Drawing.Size(93, 25);
+            this.mTBoxDpDestiCallSign.Size = new System.Drawing.Size(102, 25);
             this.mTBoxDpDestiCallSign.TabIndex = 10;
             // 
             // label_path_call_sign
@@ -207,19 +228,21 @@ namespace OpenBirdsOperation
             this.mTBoxDpPathCallSign.Cursor = System.Windows.Forms.Cursors.IBeam;
             this.mTBoxDpPathCallSign.Enabled = false;
             this.mTBoxDpPathCallSign.Font = new System.Drawing.Font("MS Gothic", 13.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.mTBoxDpPathCallSign.Location = new System.Drawing.Point(226, 84);
+            this.mTBoxDpPathCallSign.Location = new System.Drawing.Point(210, 84);
             this.mTBoxDpPathCallSign.Mask = ">CCCCCCC";
             this.mTBoxDpPathCallSign.Name = "mTBoxDpPathCallSign";
-            this.mTBoxDpPathCallSign.Size = new System.Drawing.Size(93, 25);
+            this.mTBoxDpPathCallSign.Size = new System.Drawing.Size(102, 25);
             this.mTBoxDpPathCallSign.TabIndex = 12;
             this.mTBoxDpPathCallSign.Text = "WIDE1-1";
             // 
             // cBox_rx_mode
             // 
+            this.cBox_rx_mode.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Right)));
             this.cBox_rx_mode.AutoSize = true;
-            this.cBox_rx_mode.Location = new System.Drawing.Point(368, 122);
+            this.cBox_rx_mode.Font = new System.Drawing.Font("MS UI Gothic", 9.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.cBox_rx_mode.Location = new System.Drawing.Point(412, 122);
             this.cBox_rx_mode.Name = "cBox_rx_mode";
-            this.cBox_rx_mode.Size = new System.Drawing.Size(77, 17);
+            this.cBox_rx_mode.Size = new System.Drawing.Size(92, 17);
             this.cBox_rx_mode.TabIndex = 14;
             this.cBox_rx_mode.Text = "RX Station";
             this.cBox_rx_mode.UseVisualStyleBackColor = true;
@@ -227,19 +250,21 @@ namespace OpenBirdsOperation
             // 
             // mTDpMessageBox
             // 
+            this.mTDpMessageBox.Anchor = ((System.Windows.Forms.AnchorStyles)(((System.Windows.Forms.AnchorStyles.Top | System.Windows.Forms.AnchorStyles.Left) 
+            | System.Windows.Forms.AnchorStyles.Right)));
             this.mTDpMessageBox.BackColor = System.Drawing.SystemColors.Window;
             this.mTDpMessageBox.Cursor = System.Windows.Forms.Cursors.IBeam;
-            this.mTDpMessageBox.Font = new System.Drawing.Font("MS Gothic", 13.2F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
-            this.mTDpMessageBox.Location = new System.Drawing.Point(89, 114);
+            this.mTDpMessageBox.Font = new System.Drawing.Font("MS Gothic", 12F, System.Drawing.FontStyle.Regular, System.Drawing.GraphicsUnit.Point, ((byte)(0)));
+            this.mTDpMessageBox.Location = new System.Drawing.Point(210, 117);
             this.mTDpMessageBox.MaxLength = 128;
             this.mTDpMessageBox.Name = "mTDpMessageBox";
-            this.mTDpMessageBox.Size = new System.Drawing.Size(230, 25);
+            this.mTDpMessageBox.Size = new System.Drawing.Size(188, 25);
             this.mTDpMessageBox.TabIndex = 15;
             // 
             // sendDialogDigipeaterCMD
             // 
             this.BackColor = System.Drawing.SystemColors.Menu;
-            this.ClientSize = new System.Drawing.Size(498, 485);
+            this.ClientSize = new System.Drawing.Size(576, 505);
             this.ControlBox = false;
             this.Controls.Add(this.mTDpMessageBox);
             this.Controls.Add(this.cBox_rx_mode);
@@ -521,10 +546,17 @@ namespace OpenBirdsOperation
                 {
                     Name = "btnDpmOn",
                     Text = "DPM ON",
-                    Location = new Point(392, 92),
-                    Size = new Size(46, 24),
-                    BackColor = Color.LightGreen
+                    Location = new Point(412, 90),
+                    Size = new Size(73, 26),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                    BackColor = Color.FromArgb(21, 128, 61),
+                    ForeColor = Color.White,
+                    Font = new Font("Microsoft Sans Serif", 8.5F, FontStyle.Bold),
+                    FlatStyle = FlatStyle.Flat,
+                    UseVisualStyleBackColor = false
                 };
+                btnOn.FlatAppearance.BorderSize = 1;
+                btnOn.FlatAppearance.BorderColor = Color.FromArgb(148, 163, 184);
                 btnOn.Click += (s, ev) =>
                 {
                     _mainForm.CommandString = "53 02 DF AB D1 00 00 00 00 00 00 00 00";
@@ -534,10 +566,17 @@ namespace OpenBirdsOperation
                 {
                     Name = "btnDpmOff",
                     Text = "DPM OFF",
-                    Location = new Point(440, 92),
-                    Size = new Size(46, 24),
-                    BackColor = Color.MistyRose
+                    Location = new Point(489, 90),
+                    Size = new Size(73, 26),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                    BackColor = Color.FromArgb(185, 28, 28),
+                    ForeColor = Color.White,
+                    Font = new Font("Microsoft Sans Serif", 8.5F, FontStyle.Bold),
+                    FlatStyle = FlatStyle.Flat,
+                    UseVisualStyleBackColor = false
                 };
+                btnOff.FlatAppearance.BorderSize = 1;
+                btnOff.FlatAppearance.BorderColor = Color.FromArgb(148, 163, 184);
                 btnOff.Click += (s, ev) =>
                 {
                     _mainForm.CommandString = "53 02 FD BA D0 00 00 00 00 00 00 00 00";
@@ -546,6 +585,7 @@ namespace OpenBirdsOperation
                 this.Controls.Add(btnOn);
                 this.Controls.Add(btnOff);
             }
+            operationMain.ApplyDecoderDialogTheme(this, operationMain.IsDarkThemeActive);
         }
     }
 }

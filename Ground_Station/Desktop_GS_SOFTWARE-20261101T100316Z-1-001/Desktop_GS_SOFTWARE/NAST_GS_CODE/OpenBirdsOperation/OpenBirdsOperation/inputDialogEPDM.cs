@@ -30,6 +30,7 @@ namespace OpenBirdsOperation
         public inputDialogEPDM()
         {
             InitializeComponent();
+            operationMain.ApplyDecoderDialogTheme(this, operationMain.IsDarkThemeActive);
             InitLiveDecodeUi();
         }
 

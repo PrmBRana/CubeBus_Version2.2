@@ -34,6 +34,7 @@ namespace OpenBirdsOperation
         public inputDialogCW()
         {
             InitializeComponent();
+            operationMain.ApplyDecoderDialogTheme(this, operationMain.IsDarkThemeActive);
         }
 
         private void inputDialogCW_Load(object sender, EventArgs e)

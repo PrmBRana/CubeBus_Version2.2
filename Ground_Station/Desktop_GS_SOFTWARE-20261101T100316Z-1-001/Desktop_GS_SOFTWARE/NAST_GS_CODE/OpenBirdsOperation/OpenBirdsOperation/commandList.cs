@@ -321,7 +321,7 @@ namespace OpenBirdsOperation
             AddCommandRow(dataGridView1, "5301FFEDCF0000000000000000", "KILL SWITCH DISABLE", "OBC");
             AddCommandRow(dataGridView1, "5301DEEFAA0000000000000000", "Antenna Deployment (3x/24h -> 3x8s Burn PA8+PA15)", "OBC");
             AddCommandRow(dataGridView1, "5301DEEFAB0000000000000000", "Reset Antenna Deployment Flag (Both Flashes -> 0)", "OBC");
-            AddCommandRow(dataGridView1, "5301DEEFAC0000000000000000", "Set Antenna Deployment Flag (Both Flashes -> 1)", "OBC");
+            AddCommandRow(dataGridView1, "5301DEEFAC0000000000000000", "Internal and External Flash Set Antenna Deployment (Flag -> 1)", "OBC");
             AddCommandRow(dataGridView1, "5301DFFE520000000000000000", "Satellite Reset (OBC + M0+)", "OBC");
             AddCommandRow(dataGridView1, "5301FFBECC0000000000000000", "Clear FM-1 (HK_1 & HK_2)", "OBC");
             AddCommandRow(dataGridView1, "5301FFBEDD0000000000000000", "Clear FM-1 (CAM RGB & CAM NIR)", "OBC");
@@ -398,7 +398,7 @@ namespace OpenBirdsOperation
             AddCommandRow(dataGridView1, "5305CC5EBD0000000000000000", "Run EPDM Mission (Instant)", "EPDM");
             AddCommandRow(dataGridView1, "5301DEEFAA0000000000000000", "Antenna Deployment (Stop All 30m -> 10s Burn PA8+PA15 & Flag=1)", "OBC");
             AddCommandRow(dataGridView1, "5301DEEFAB0000000000000000", "Reset Antenna Deployment Flag (Both Flashes -> 0)", "OBC");
-            AddCommandRow(dataGridView1, "5301DEEFAC0000000000000000", "Set Antenna Deployment Flag (Both Flashes -> 1)", "OBC");
+            AddCommandRow(dataGridView1, "5301DEEFAC0000000000000000", "Internal and External Flash Set Antenna Deployment (Flag -> 1)", "OBC");
             AddCommandRow(dataGridView1, "5301DFFE520000000000000000", "Satellite Reset (OBC + M0+)", "OBC");
             AddCommandRow(dataGridView1, "5303A053CF0000000000000001", "ADCS ON: Run ADCS Mission (Opcode A0 53 CF)", "ADCS");
             AddCommandRow(dataGridView1, "5305ECCFCF0000000000000001", "EPDM ON: Run EPDM Mission (Opcode EC CF CF)", "EPDM");

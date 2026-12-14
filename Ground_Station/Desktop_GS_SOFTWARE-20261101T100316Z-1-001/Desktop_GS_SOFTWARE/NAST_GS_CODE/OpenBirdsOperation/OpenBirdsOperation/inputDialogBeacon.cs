@@ -20,6 +20,7 @@ namespace OpenBirdsOperation
         public inputDialogBeacon()
         {
             InitializeComponent();
+            operationMain.ApplyDecoderDialogTheme(this, operationMain.IsDarkThemeActive);
         }
 
         public static string callSignDecoder(string callsign_raw)

@@ -30,6 +30,7 @@ namespace OpenBirdsOperation
         public inputDialogADCS()
         {
             InitializeComponent();
+            operationMain.ApplyDecoderDialogTheme(this, operationMain.IsDarkThemeActive);
             InitLiveDecodeUi();
         }
 

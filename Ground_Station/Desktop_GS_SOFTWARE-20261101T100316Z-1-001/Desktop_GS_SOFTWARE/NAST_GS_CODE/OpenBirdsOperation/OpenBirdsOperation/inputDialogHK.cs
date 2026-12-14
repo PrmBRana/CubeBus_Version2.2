@@ -112,6 +112,7 @@ namespace OpenBirdsOperation
         public inputDialogHK()
         {
             InitializeComponent();
+            operationMain.ApplyDecoderDialogTheme(this, operationMain.IsDarkThemeActive);
         }
 
         public void SyncHkLines(List<string> lines)

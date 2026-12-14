@@ -1,8 +1,11 @@
 using System;
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Media;
 using System.Text;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using System.IO.Ports;
@@ -83,6 +86,33 @@ namespace OpenBirdsOperation
         private System.Windows.Forms.Timer rsvClockTimer;
         private bool rsvScheduledActive = false;
         private DateTime rsvScheduledRunAt = DateTime.MinValue;
+        private Label lblUlFreqTitle;
+        private Label lblDlFreqTitle;
+        private TextBox txtUlFreqMHz;
+        private TextBox txtDlFreqMHz;
+        private Button btnApplyFreq;
+        private Button btnThemeToggle;
+        private bool isDarkTheme = false;
+        public static bool IsDarkThemeActive { get; private set; } = false;
+        private Image cachedWorldMapDark = null;
+        private Image cachedWorldMapLight = null;
+        private static Image cachedDecoderBgDark = null;
+        private static Image cachedDecoderBgLight = null;
+        private Panel pnlHeaderTicker;
+        private Image cachedTickerLight = null;
+        private Image cachedTickerDark = null;
+        private Image activeTickerImg = null;
+        private int tickerOffsetPx = 0;
+        private System.Windows.Forms.Timer tickerTimer;
+        private Button btnCwSoundToggle;
+        private ComboBox cmbSoundProfile;
+        private volatile bool cwSoundEnabled = true;
+        private volatile int selectedSoundProfile = 0; // 0:Morse+Chime, 1:Soft Beep, 2:High Ping, 3:Radio Bell, 4:CW Only, 5:GMSK Only
+        private DateTime lastGmskSoundUtc = DateTime.MinValue;
+        private readonly ConcurrentQueue<string> cwSoundQueue = new ConcurrentQueue<string>();
+        private readonly AutoResetEvent cwSoundSignal = new AutoResetEvent(false);
+        private Thread cwSoundThread = null;
+        private DateTime lastCwCharSoundUtc = DateTime.MinValue;
 
         private const uint PacketByteStride = 128u; // 0x80 bytes per flash/camera packet
 
@@ -495,6 +525,7 @@ namespace OpenBirdsOperation
         public operationMain()
         {
             InitializeComponent();
+            this.ClientSize = new System.Drawing.Size(960, 743);
             this.Text = "अन्तरिक्ष प्रतिष्ठान नेपाल | Antarikchya Pratisthan Nepal - GS";
             try
             {
@@ -753,6 +784,7 @@ namespace OpenBirdsOperation
                 cmbAddrPreset.SelectedIndex = 0;
             }
             InitReservationTimeControls();
+            InitFrequencyAndThemeControls();
             SyncQuickEditFieldsFromCommandHex(true);
 
             // Replace ARDC logo with S2S-2 logo
@@ -953,7 +985,9 @@ namespace OpenBirdsOperation
                 return;
             }
 
-            if ((cmdBytes[1] == "03" || cmdBytes[1] == "04" || cmdBytes[1] == "05") &&
+            if ((cmdBytes[1] == "03" || cmdBytes[1] == "04" || cmdBytes[1] == "05" ||
+                 cmdBytes[1] == "06" || cmdBytes[1] == "07" || cmdBytes[1] == "08" ||
+                 cmdBytes[1] == "09" || cmdBytes[1] == "0A") &&
                 uint.TryParse(cmdBytes[9] + cmdBytes[10] + cmdBytes[11] + cmdBytes[12],
                               NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint txRsvSec) &&
                 txRsvSec > 0u)
@@ -1515,6 +1549,7 @@ namespace OpenBirdsOperation
                             try
                             {
                                 sessionExcelLogger.RecordPlutoAx25Frame(frameRec);
+                                EnqueueGmskPacketSound();
                                 MarkExcelDirtyAndRefreshCounter();
                             }
                             catch { }
@@ -2284,6 +2319,76 @@ namespace OpenBirdsOperation
 
         private void MainForm_Resize(object sender, EventArgs e)
         {
+            LayoutResponsiveControls();
+        }
+
+        private void LayoutResponsiveControls()
+        {
+            if (mainTabControl != null && this.ClientSize.Width > 200 && this.ClientSize.Height > 200)
+            {
+                int targetW = Math.Max(756, this.ClientSize.Width - mainTabControl.Left - 12);
+                int targetH = Math.Max(400, this.ClientSize.Height - mainTabControl.Top - 8);
+                if (mainTabControl.Width != targetW || mainTabControl.Height != targetH)
+                {
+                    mainTabControl.Size = new Size(targetW, targetH);
+                }
+            }
+
+            if (tabPage1 != null && btn_beacon_parser != null && btn_LOG != null)
+            {
+                if (btnApplyCmdParams != null && lblPktHexPreview != null && TransmitButton != null && cmbAddrPreset != null)
+                {
+                    int applyX = Math.Min(lblPktHexPreview.Right + 10, TransmitButton.Left - btnApplyCmdParams.Width - 8);
+                    applyX = Math.Max(lblPktHexPreview.Right + 4, applyX);
+                    btnApplyCmdParams.Location = new Point(applyX, cmbAddrPreset.Top - 1);
+                }
+                Control pnlRsv = tabPage1.Controls["pnlRsvControls"];
+                if (Comments != null && pnlRsv != null && pnlRsv.Left > Comments.Left + 60)
+                {
+                    Comments.Width = pnlRsv.Left - Comments.Left - 10;
+                }
+
+                Button[] missionBtns = new Button[]
+                {
+                    btn_beacon_parser,
+                    button_hk_data_parser,
+                    button_camera_parser,
+                    button_adcs_parser,
+                    button_epdm_parser,
+                    button_cw_decoder,
+                    btn_digipeater_parser,
+                    btn_LOG
+                };
+                int startX = (ReceiveLabel != null) ? (ReceiveLabel.Right + 12) : 200;
+                int rightMargin = 8;
+                int gap = 6;
+                int rowY = (ReceiveLabel != null) ? (ReceiveLabel.Top - 3) : 206;
+                if (TransmitButton != null)
+                {
+                    rowY = Math.Max(rowY, TransmitButton.Bottom + 3);
+                }
+                int btnH = 26;
+                if (RxDataTextBox != null)
+                {
+                    btnH = Math.Max(22, Math.Min(28, RxDataTextBox.Top - rowY - 3));
+                }
+                int availW = tabPage1.ClientSize.Width - startX - rightMargin;
+                if (availW >= 400)
+                {
+                    int totalGaps = gap * (missionBtns.Length - 1);
+                    int btnW = (availW - totalGaps) / missionBtns.Length;
+                    int x = startX;
+                    for (int i = 0; i < missionBtns.Length; i++)
+                    {
+                        Button b = missionBtns[i];
+                        if (b == null) continue;
+                        int w = (i == missionBtns.Length - 1) ? (tabPage1.ClientSize.Width - rightMargin - x) : btnW;
+                        b.Location = new Point(x, rowY);
+                        b.Size = new Size(w, btnH);
+                        x += w + gap;
+                    }
+                }
+            }
         }
 
         private void RxDataTextBox_SelectionChanged(object sender, EventArgs e)
@@ -3119,10 +3224,11 @@ namespace OpenBirdsOperation
             if (string.IsNullOrWhiteSpace(rawLine)) return;
             string line = rawLine.Trim();
 
+            bool recordedPacket = false;
             try
             {
-                bool recorded = sessionExcelLogger.ProcessIncomingLine(line);
-                if (recorded ||
+                recordedPacket = sessionExcelLogger.ProcessIncomingLine(line);
+                if (recordedPacket ||
                     line.Contains("\"CWRX\"") || line.Contains("[CW DECODED]") ||
                     line.Contains("[CW TLM-") || line.Contains("\"type\":\"HK\"") ||
                     line.Contains("\"type\":\"CAMERA\"") || line.Contains("[FLASH-HEX]") ||
@@ -3144,6 +3250,7 @@ namespace OpenBirdsOperation
 
             if (isPongLine)
             {
+                EnqueueGmskPacketSound();
                 RecordPongReceived(line);
                 return;
             }
@@ -3153,6 +3260,13 @@ namespace OpenBirdsOperation
                             line.Contains("[CW DECODED]") || line.Contains("[CW]") ||
                             line.Contains("[CW TLM-1]") || line.Contains("[CW TLM-2]") ||
                             line.Contains("9NS2S2") || line.Contains("NEPAL");
+
+            if (!isCwLine && !isTxEcho &&
+                (recordedPacket || line.Contains("[GS-AX25-HEX]") || line.Contains("\"type\":\"HK\"") ||
+                 line.Contains("\"type\":\"CAMERA\"") || line.Contains("[FLASH-HEX]")))
+            {
+                EnqueueGmskPacketSound();
+            }
 
             if (isCwLine)
             {
@@ -3374,6 +3488,10 @@ namespace OpenBirdsOperation
                         {
                             cwAccumMain = txt;
                             UpdateMainCwBanner("DECODED", null, txt, txt, Color.FromArgb(21, 128, 61));
+                            if ((DateTime.UtcNow - lastCwCharSoundUtc).TotalSeconds > 2.0)
+                            {
+                                EnqueueCwMorseSound(txt);
+                            }
                         }
                         else
                         {
@@ -3429,6 +3547,8 @@ namespace OpenBirdsOperation
                         }
                         cwAccumMain = cur;
                         UpdateMainCwBanner("KEYING", null, TailCw120(cur), null, Color.FromArgb(180, 83, 9));
+                        lastCwCharSoundUtc = DateTime.UtcNow;
+                        EnqueueCwMorseSound(ch);
                     }
                     return;
                 }
@@ -3639,8 +3759,8 @@ namespace OpenBirdsOperation
         private static bool IsReservationCapableCommand(byte[] b)
         {
             if (b == null || b.Length < 13 || b[0] != 0x53) return false;
-            if (b[1] == 0x03 || b[1] == 0x05) return true; // ADCS or EPDM mission
-            if (b[1] == 0x04 && b[2] != 0x1D) return true; // Camera run (not 1D download)
+            if (b[1] == 0x03 || b[1] == 0x05 || b[1] == 0x06 || b[1] == 0x07 || b[1] == 0x08) return true; // ADCS or EPDM mission
+            if ((b[1] == 0x04 || b[1] == 0x09 || b[1] == 0x0A) && b[2] != 0x1D && b[2] != 0x1E) return true; // Camera run (QVGA/VGA, not 1D/1E download/erase)
             return false;
         }
 
@@ -3681,7 +3801,7 @@ namespace OpenBirdsOperation
             if (!rsvCapable || b == null || b.Length < 13)
             {
                 lblRsvHexPreview.Text = "Run CMD only";
-                lblRsvHexPreview.ForeColor = Color.FromArgb(100, 116, 139);
+                lblRsvHexPreview.ForeColor = IsDarkThemeActive ? Color.FromArgb(203, 213, 225) : Color.Black;
                 return;
             }
             if (rsvSec == 0u)
@@ -3698,7 +3818,7 @@ namespace OpenBirdsOperation
         {
             if (tabPage1 == null || Comments == null || TransmitButton == null || txtRsvTime != null) return;
 
-            int rsvPanelW = 372;
+            int rsvPanelW = 426;
             int rightEdge = TransmitButton.Left - 8;
             int rsvLeft = rightEdge - rsvPanelW;
             if (rsvLeft > Comments.Left + 55)
@@ -3711,20 +3831,38 @@ namespace OpenBirdsOperation
             {
                 Name = "pnlRsvControls",
                 Location = new Point(rsvLeft, Comments.Top),
-                Size = new Size(rsvPanelW, Math.Max(28, Comments.Height)),
+                Size = new Size(rsvPanelW, Math.Max(30, Comments.Height)),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
-                BackColor = tabPage1.BackColor
+                BackColor = Color.Transparent
             };
 
-            int midY = Math.Max(2, (pnlRsv.Height - 24) / 2);
+            int midY = Math.Max(2, (pnlRsv.Height - 25) / 2);
 
             chkRsvAfterTime = new CheckBox
             {
-                AutoSize = true,
-                Font = new Font("Microsoft Sans Serif", 8F, FontStyle.Bold),
+                AutoSize = false,
+                Size = new Size(18, 20),
                 Location = new Point(2, midY + 3),
                 Name = "chkRsvAfterTime",
-                Text = "After:"
+                Text = ""
+            };
+            var lblRsvAfterText = new Label
+            {
+                AutoSize = true,
+                Font = new Font("Microsoft Sans Serif", 9.5F, FontStyle.Bold),
+                ForeColor = Color.Black,
+                BackColor = Color.Transparent,
+                Location = new Point(20, midY + 4),
+                Name = "lblRsvAfterText",
+                Text = "After:",
+                Cursor = Cursors.Hand
+            };
+            lblRsvAfterText.Click += (s, e) =>
+            {
+                if (chkRsvAfterTime != null && chkRsvAfterTime.Enabled)
+                {
+                    chkRsvAfterTime.Checked = !chkRsvAfterTime.Checked;
+                }
             };
             chkRsvAfterTime.CheckedChanged += (s, e) =>
             {
@@ -3754,10 +3892,10 @@ namespace OpenBirdsOperation
 
             txtRsvTime = new TextBox
             {
-                Font = new Font("Consolas", 9.5F, FontStyle.Bold),
-                Location = new Point(58, midY),
+                Font = new Font("Consolas", 10.5F, FontStyle.Bold),
+                Location = new Point(68, midY),
                 Name = "txtRsvTime",
-                Size = new Size(46, 22),
+                Size = new Size(54, 25),
                 Text = "0"
             };
             txtRsvTime.TextChanged += (s, e) => ApplyReservationTimeToCommand();
@@ -3765,10 +3903,10 @@ namespace OpenBirdsOperation
             cmbRsvPreset = new ComboBox
             {
                 DropDownStyle = ComboBoxStyle.DropDownList,
-                Font = new Font("Microsoft Sans Serif", 7.8F, FontStyle.Regular),
-                Location = new Point(107, midY),
+                Font = new Font("Microsoft Sans Serif", 9F, FontStyle.Bold),
+                Location = new Point(126, midY),
                 Name = "cmbRsvPreset",
-                Size = new Size(58, 22)
+                Size = new Size(74, 25)
             };
             cmbRsvPreset.Items.AddRange(new object[]
             {
@@ -3811,15 +3949,16 @@ namespace OpenBirdsOperation
             {
                 AutoSize = false,
                 Font = new Font("Consolas", 10.5F, FontStyle.Bold),
-                ForeColor = Color.FromArgb(29, 78, 216),
-                Location = new Point(168, midY + 1),
-                Size = new Size(202, 24),
+                ForeColor = Color.Black,
+                Location = new Point(206, midY + 1),
+                Size = new Size(218, 25),
                 TextAlign = ContentAlignment.MiddleLeft,
                 Name = "lblRsvHexPreview",
                 Text = "Instant (Now)"
             };
 
             pnlRsv.Controls.Add(chkRsvAfterTime);
+            pnlRsv.Controls.Add(lblRsvAfterText);
             pnlRsv.Controls.Add(txtRsvTime);
             pnlRsv.Controls.Add(cmbRsvPreset);
             pnlRsv.Controls.Add(lblRsvHexPreview);
@@ -3839,6 +3978,892 @@ namespace OpenBirdsOperation
                 UpdateRsvRealTimeDisplay(cur, cap, sec);
             };
             rsvClockTimer.Start();
+        }
+
+        private static string FindImageAssetPath(string fileName)
+        {
+            string[] candidates = new[]
+            {
+                Path.Combine(Application.StartupPath, "Images", fileName),
+                Path.Combine(Application.StartupPath, "OpenBirdsOperation", "Images", fileName),
+                Path.Combine(Application.StartupPath, "..", "..", "Images", fileName),
+                Path.Combine(Application.StartupPath, "..", "..", "..", "Images", fileName)
+            };
+            foreach (string p in candidates)
+            {
+                if (File.Exists(p)) return p;
+            }
+            return null;
+        }
+
+        private void InitFrequencyAndThemeControls()
+        {
+            if (txtUlFreqMHz != null) return;
+
+            int topShift = 22;
+            if (label22 != null) label22.Top += topShift;
+            if (mTCallSign != null)
+            {
+                mTCallSign.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                mTCallSign.Width = 102;
+                mTCallSign.Top += topShift;
+            }
+            if (button1 != null && mTCallSign != null)
+            {
+                button1.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                button1.Location = new Point(mTCallSign.Right + 6, button1.Location.Y + topShift);
+            }
+            if (label13 != null) label13.Top += topShift;
+            if (azimuthLabel != null) azimuthLabel.Top += topShift;
+            if (label15 != null) label15.Top += topShift;
+            if (elevationLabel != null) elevationLabel.Top += topShift;
+            if (label12 != null) label12.Top += topShift;
+            if (freqLabel != null) freqLabel.Top += topShift;
+            if (mainTabControl != null)
+            {
+                mainTabControl.Top += topShift;
+                mainTabControl.Height = Math.Max(300, mainTabControl.Height - topShift);
+            }
+
+            double initUlMHz = (ulFreq > 1e6 ? ulFreq : 435313000.0) / 1e6;
+            double initDlMHz = (dlFreq > 1e6 ? dlFreq : 437375000.0) / 1e6;
+
+            lblUlFreqTitle = new Label
+            {
+                Text = "UL(MHz):",
+                AutoSize = true,
+                Font = new Font("Microsoft Sans Serif", 8.25F, FontStyle.Bold),
+                Location = new Point(282, 67 + topShift),
+                BackColor = Color.Transparent
+            };
+            txtUlFreqMHz = new TextBox
+            {
+                Text = initUlMHz.ToString("F6", CultureInfo.InvariantCulture),
+                Font = new Font("Consolas", 9F, FontStyle.Bold),
+                Location = new Point(342, 63 + topShift),
+                Size = new Size(106, 21)
+            };
+
+            lblDlFreqTitle = new Label
+            {
+                Text = "DL(MHz):",
+                AutoSize = true,
+                Font = new Font("Microsoft Sans Serif", 8.25F, FontStyle.Bold),
+                Location = new Point(282, 94 + topShift),
+                BackColor = Color.Transparent
+            };
+            txtDlFreqMHz = new TextBox
+            {
+                Text = initDlMHz.ToString("F6", CultureInfo.InvariantCulture),
+                Font = new Font("Consolas", 9F, FontStyle.Bold),
+                Location = new Point(342, 90 + topShift),
+                Size = new Size(106, 21)
+            };
+
+            btnApplyFreq = new Button
+            {
+                Text = "Set Freq",
+                Font = new Font("Microsoft Sans Serif", 8.25F, FontStyle.Bold),
+                Location = new Point(282, 119 + topShift),
+                Size = new Size(80, 26),
+                BackColor = Color.FromArgb(37, 99, 235),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnApplyFreq.FlatAppearance.BorderSize = 0;
+            btnApplyFreq.Click += (s, e) => ApplyManualFrequencies();
+
+            btnThemeToggle = new Button
+            {
+                Text = "Dark Mode",
+                Font = new Font("Microsoft Sans Serif", 8.25F, FontStyle.Bold),
+                Location = new Point(368, 119 + topShift),
+                Size = new Size(80, 26),
+                BackColor = Color.FromArgb(30, 41, 59),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat
+            };
+            btnThemeToggle.FlatAppearance.BorderSize = 0;
+            btnThemeToggle.Click += (s, e) => ApplyTheme(!isDarkTheme);
+
+            // Taller APN Red & Black header with centered bold red title + sliding multi-script Morse ticker + larger logos
+            if (panelOrgHeader != null)
+            {
+                panelOrgHeader.Height = 72;
+                int hdrW = panelOrgHeader.Width;
+                if (panelOrgAccent != null)
+                {
+                    panelOrgAccent.Location = new Point(0, 70);
+                    panelOrgAccent.Height = 2;
+                }
+                if (picOrgBanner != null)
+                {
+                    picOrgBanner.Visible = true;
+                    picOrgBanner.Dock = DockStyle.None;
+                    picOrgBanner.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                    picOrgBanner.Location = new Point(10, 2);
+                    picOrgBanner.Size = new Size(Math.Max(200, hdrW - 210), 42);
+                    picOrgBanner.BackColor = Color.Transparent;
+                    picOrgBanner.SizeMode = PictureBoxSizeMode.CenterImage;
+                    picOrgBanner.Padding = new Padding(0);
+                }
+
+                pnlHeaderTicker = new Panel
+                {
+                    Location = new Point(10, 44),
+                    Size = new Size(Math.Max(200, hdrW - 210), 24),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    BackColor = Color.Transparent
+                };
+                typeof(Panel).InvokeMember("DoubleBuffered",
+                    System.Reflection.BindingFlags.SetProperty | System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic,
+                    null, pnlHeaderTicker, new object[] { true });
+                pnlHeaderTicker.Paint += (s, pe) =>
+                {
+                    if (activeTickerImg == null) return;
+                    int tw = activeTickerImg.Width;
+                    if (tw <= 0) return;
+                    int x = -(tickerOffsetPx % tw);
+                    while (x < pnlHeaderTicker.Width)
+                    {
+                        pe.Graphics.DrawImage(activeTickerImg, x, 0, tw, activeTickerImg.Height);
+                        x += tw;
+                    }
+                };
+                panelOrgHeader.Controls.Add(pnlHeaderTicker);
+                pnlHeaderTicker.BringToFront();
+
+                tickerTimer = new System.Windows.Forms.Timer { Interval = 35 };
+                tickerTimer.Tick += (s, e) =>
+                {
+                    if (activeTickerImg != null && pnlHeaderTicker != null && !pnlHeaderTicker.IsDisposed)
+                    {
+                        tickerOffsetPx = (tickerOffsetPx + 2) % Math.Max(1, activeTickerImg.Width);
+                        pnlHeaderTicker.Invalidate();
+                    }
+                };
+                tickerTimer.Start();
+                if (pictureBox3 != null)
+                {
+                    this.Controls.Remove(pictureBox3);
+                    panelOrgHeader.Controls.Add(pictureBox3);
+                    pictureBox3.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                    pictureBox3.Size = new Size(58, 56);
+                    pictureBox3.Location = new Point(hdrW - 196, 5);
+                    pictureBox3.BackColor = Color.Transparent;
+                    pictureBox3.BringToFront();
+                }
+                if (pictureBox2 != null)
+                {
+                    this.Controls.Remove(pictureBox2);
+                    panelOrgHeader.Controls.Add(pictureBox2);
+                    pictureBox2.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                    pictureBox2.Size = new Size(54, 56);
+                    pictureBox2.Location = new Point(hdrW - 130, 5);
+                    pictureBox2.BackColor = Color.Transparent;
+                    pictureBox2.BringToFront();
+                }
+                if (pictureBox1 != null)
+                {
+                    this.Controls.Remove(pictureBox1);
+                    panelOrgHeader.Controls.Add(pictureBox1);
+                    pictureBox1.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+                    pictureBox1.Size = new Size(58, 56);
+                    pictureBox1.Location = new Point(hdrW - 68, 5);
+                    pictureBox1.BackColor = Color.Transparent;
+                    pictureBox1.BringToFront();
+                }
+            }
+
+            // Shift CW Decode box (panelCwLive) to top-right between header and frequency adjust
+            if (panelCwLive != null)
+            {
+                if (tabPage1 != null && tabPage1.Controls.Contains(panelCwLive))
+                {
+                    tabPage1.Controls.Remove(panelCwLive);
+                }
+                this.Controls.Add(panelCwLive);
+                panelCwLive.Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right;
+                panelCwLive.Location = new Point(458, 82);
+                panelCwLive.Size = new Size(Math.Max(316, this.ClientSize.Width - 470), 84);
+                panelCwLive.BringToFront();
+
+                if (lblCwMainTitle != null) lblCwMainTitle.Location = new Point(8, 5);
+                if (lblCwMainState != null)
+                {
+                    lblCwMainState.Location = new Point(192, 4);
+                    lblCwMainState.Size = new Size(70, 16);
+                }
+                if (lblCwMainRssi != null) lblCwMainRssi.Location = new Point(8, 23);
+                if (lblCwMainLiveHdr != null) lblCwMainLiveHdr.Location = new Point(8, 43);
+                if (lblCwMainLive != null)
+                {
+                    lblCwMainLive.Location = new Point(50, 41);
+                    lblCwMainLive.Width = Math.Max(250, panelCwLive.Width - 58);
+                }
+                if (lblCwMainLastHdr != null) lblCwMainLastHdr.Location = new Point(8, 63);
+                if (lblCwMainLast != null)
+                {
+                    lblCwMainLast.Location = new Point(50, 61);
+                    lblCwMainLast.Width = Math.Max(250, panelCwLive.Width - 58);
+                }
+
+                if (RxDataTextBox != null) { RxDataTextBox.Top += 6; RxDataTextBox.Height += 58; }
+                if (panelPongBox != null) { panelPongBox.Top += 6; panelPongBox.Height += 58; }
+
+                cmbSoundProfile = new ComboBox
+                {
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Font = new Font("Microsoft Sans Serif", 8F, FontStyle.Bold),
+                    Location = new Point(Math.Max(140, panelCwLive.Width - 266), 19),
+                    Size = new Size(142, 21),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                    BackColor = Color.FromArgb(30, 41, 59),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat
+                };
+                cmbSoundProfile.Items.AddRange(new object[]
+                {
+                    "Morse + Chime",
+                    "Soft Beep (600Hz)",
+                    "High Ping (900Hz)",
+                    "Radio Bell",
+                    "CW Only",
+                    "GMSK Only"
+                });
+                cmbSoundProfile.SelectedIndex = 0;
+                cmbSoundProfile.SelectedIndexChanged += (s, e) =>
+                {
+                    selectedSoundProfile = cmbSoundProfile.SelectedIndex;
+                    if (!cwSoundEnabled) return;
+                    if (selectedSoundProfile == 4) EnqueueCwMorseSound("E");
+                    else EnqueueGmskPacketSound(true);
+                };
+                panelCwLive.Controls.Add(cmbSoundProfile);
+                cmbSoundProfile.BringToFront();
+
+                btnCwSoundToggle = new Button
+                {
+                    Text = "Sound: ON",
+                    Font = new Font("MS Gothic", 8F, FontStyle.Bold),
+                    Location = new Point(Math.Max(288, panelCwLive.Width - 118), 19),
+                    Size = new Size(110, 21),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                    BackColor = Color.FromArgb(21, 128, 61),
+                    ForeColor = Color.White,
+                    FlatStyle = FlatStyle.Flat,
+                    UseVisualStyleBackColor = false
+                };
+                btnCwSoundToggle.FlatAppearance.BorderSize = 0;
+                btnCwSoundToggle.Click += (s, e) =>
+                {
+                    cwSoundEnabled = !cwSoundEnabled;
+                    btnCwSoundToggle.Text = cwSoundEnabled ? "Sound: ON" : "Sound: OFF";
+                    btnCwSoundToggle.BackColor = cwSoundEnabled
+                        ? Color.FromArgb(21, 128, 61)
+                        : Color.FromArgb(71, 85, 105);
+                    if (!cwSoundEnabled)
+                    {
+                        string dump;
+                        while (cwSoundQueue.TryDequeue(out dump)) { }
+                    }
+                };
+                panelCwLive.Controls.Add(btnCwSoundToggle);
+                btnCwSoundToggle.BringToFront();
+            }
+
+            this.Controls.Add(lblUlFreqTitle);
+            this.Controls.Add(txtUlFreqMHz);
+            this.Controls.Add(lblDlFreqTitle);
+            this.Controls.Add(txtDlFreqMHz);
+            this.Controls.Add(btnApplyFreq);
+            this.Controls.Add(btnThemeToggle);
+            lblUlFreqTitle.BringToFront();
+            txtUlFreqMHz.BringToFront();
+            lblDlFreqTitle.BringToFront();
+            txtDlFreqMHz.BringToFront();
+            btnApplyFreq.BringToFront();
+            btnThemeToggle.BringToFront();
+
+            ApplyTheme(false);
+            LayoutResponsiveControls();
+        }
+
+        private void ApplyManualFrequencies()
+        {
+            if (txtUlFreqMHz == null || txtDlFreqMHz == null) return;
+
+            if (!double.TryParse(txtUlFreqMHz.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double ulVal) || ulVal <= 0)
+            {
+                MessageBox.Show("Invalid Uplink frequency. Enter MHz (e.g. 435.313000) or Hz.", "Invalid Uplink Frequency", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+            if (!double.TryParse(txtDlFreqMHz.Text.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double dlVal) || dlVal <= 0)
+            {
+                MessageBox.Show("Invalid Downlink frequency. Enter MHz (e.g. 437.375000) or Hz.", "Invalid Downlink Frequency", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            double newUlHz = ulVal < 10000.0 ? ulVal * 1e6 : ulVal;
+            double newDlHz = dlVal < 10000.0 ? dlVal * 1e6 : dlVal;
+
+            ulFreq = newUlHz;
+            dlFreq = newDlHz;
+            cwFreq = newDlHz;
+            txtUlFreqMHz.Text = (newUlHz / 1e6).ToString("F6", CultureInfo.InvariantCulture);
+            txtDlFreqMHz.Text = (newDlHz / 1e6).ToString("F6", CultureInfo.InvariantCulture);
+
+            if (freqLabel != null)
+            {
+                freqLabel.Text = (newDlHz / 1e6).ToString("F6", CultureInfo.InvariantCulture);
+            }
+            if (lblCwMainTitle != null)
+            {
+                lblCwMainTitle.Text = string.Format(CultureInfo.InvariantCulture, "CW DECODE  {0:F3} MHz", newDlHz / 1e6);
+            }
+
+            if (plutoSdrConnected && plutoSdrLink != null && plutoSdrLink.IsConnected)
+            {
+                double txOff = newUlHz - 435313000.0 - freqAddjustValue;
+                double rxOff = newDlHz - 437375000.0 + freqAddjustValue;
+                plutoSdrLink.SetDopplerOffsets(txOff, rxOff);
+            }
+            if (RadioPortConnected)
+            {
+                ChangeFrequency((int)Math.Round(uplinkFlag ? newUlHz : newDlHz));
+            }
+            if (RxDataTextBox != null && !RxDataTextBox.IsDisposed)
+            {
+                RxDataTextBox.AppendText(string.Format(CultureInfo.InvariantCulture,
+                    "[FREQ] Updated Uplink={0:F6} MHz | Downlink={1:F6} MHz\n", newUlHz / 1e6, newDlHz / 1e6));
+            }
+        }
+
+        private void ApplyTheme(bool dark)
+        {
+            isDarkTheme = dark;
+            IsDarkThemeActive = dark;
+            if (btnThemeToggle != null)
+            {
+                btnThemeToggle.Text = dark ? "Light Mode" : "Dark Mode";
+                btnThemeToggle.BackColor = dark ? Color.FromArgb(226, 232, 240) : Color.FromArgb(30, 41, 59);
+                btnThemeToggle.ForeColor = dark ? Color.FromArgb(15, 23, 42) : Color.White;
+            }
+
+            try
+            {
+                Image bg = null;
+                if (dark)
+                {
+                    if (cachedWorldMapDark == null)
+                    {
+                        string p = FindImageAssetPath("world_map_dark.png");
+                        if (p != null) cachedWorldMapDark = Image.FromFile(p);
+                    }
+                    bg = cachedWorldMapDark;
+                }
+                else
+                {
+                    if (cachedWorldMapLight == null)
+                    {
+                        string p = FindImageAssetPath("world_map_light.png");
+                        if (p != null) cachedWorldMapLight = Image.FromFile(p);
+                    }
+                    bg = cachedWorldMapLight;
+                }
+
+                this.BackgroundImage = bg;
+                this.BackgroundImageLayout = ImageLayout.Stretch;
+                if (tabPage1 != null) { tabPage1.BackgroundImage = bg; tabPage1.BackgroundImageLayout = ImageLayout.Stretch; }
+                if (tabPage2 != null) { tabPage2.BackgroundImage = bg; tabPage2.BackgroundImageLayout = ImageLayout.Stretch; }
+                if (tabPage3 != null) { tabPage3.BackgroundImage = bg; tabPage3.BackgroundImageLayout = ImageLayout.Stretch; }
+            }
+            catch { }
+
+            Color formBg = dark ? Color.FromArgb(15, 23, 42) : Color.FromArgb(240, 240, 234);
+            Color cardBg = dark ? Color.FromArgb(30, 41, 59) : Color.FromArgb(245, 245, 240);
+            Color inputBg = dark ? Color.FromArgb(51, 65, 85) : Color.White;
+            Color btnBg = dark ? Color.FromArgb(51, 65, 85) : SystemColors.Control;
+            Color textFg = dark ? Color.FromArgb(241, 245, 249) : Color.Black;
+
+            this.BackColor = formBg;
+            this.ForeColor = textFg;
+            if (panelOrgHeader != null)
+            {
+                panelOrgHeader.BackColor = dark ? Color.FromArgb(15, 23, 42) : Color.FromArgb(245, 245, 243);
+            }
+            if (panelOrgAccent != null)
+            {
+                panelOrgAccent.BackColor = Color.FromArgb(153, 27, 27);
+            }
+            if (picOrgBanner != null)
+            {
+                try
+                {
+                    string bp = FindImageAssetPath(dark ? "apn_banner_dark.png" : "apn_banner_light.png");
+                    if (bp != null) picOrgBanner.Image = Image.FromFile(bp);
+                }
+                catch { }
+            }
+            try
+            {
+                if (dark)
+                {
+                    if (cachedTickerDark == null)
+                    {
+                        string tp = FindImageAssetPath("apn_ticker_dark.png");
+                        if (tp != null) cachedTickerDark = Image.FromFile(tp);
+                    }
+                    activeTickerImg = cachedTickerDark;
+                }
+                else
+                {
+                    if (cachedTickerLight == null)
+                    {
+                        string tp = FindImageAssetPath("apn_ticker_light.png");
+                        if (tp != null) cachedTickerLight = Image.FromFile(tp);
+                    }
+                    activeTickerImg = cachedTickerLight;
+                }
+                if (pnlHeaderTicker != null) pnlHeaderTicker.Invalidate();
+            }
+            catch { }
+            ApplyThemeToControls(this.Controls, dark, cardBg, inputBg, btnBg, textFg);
+            StyleActionButtons();
+            foreach (Form f in Application.OpenForms)
+            {
+                if (f != this && (f.GetType().Name.StartsWith("inputDialog", StringComparison.Ordinal) || f is sendDialogDigipeaterCMD))
+                {
+                    ApplyDecoderDialogTheme(f, dark);
+                }
+            }
+        }
+
+        private static readonly Dictionary<char, string> MorseAudioTable = new Dictionary<char, string>
+        {
+            {'A', ".-"},   {'B', "-..."}, {'C', "-.-."}, {'D', "-.."},  {'E', "."},
+            {'F', "..-."}, {'G', "--."},  {'H', "...."}, {'I', ".."},   {'J', ".---"},
+            {'K', "-.-"},  {'L', ".-.."}, {'M', "--"},   {'N', "-."},   {'O', "---"},
+            {'P', ".--."}, {'Q', "--.-"}, {'R', ".-."},  {'S', "..."},  {'T', "-"},
+            {'U', "..-"},  {'V', "...-"}, {'W', ".--"},  {'X', "-..-"}, {'Y', "-.--"},
+            {'Z', "--.."},
+            {'0', "-----"},{'1', ".----"},{'2', "..---"},{'3', "...--"},{'4', "....-"},
+            {'5', "....."},{'6', "-...."},{'7', "--..."},{'8', "---.."},{'9', "----."},
+            {'.', ".-.-.-"},{'-', "-....-"},{'/', "-..-."},{':', "---..."}
+        };
+
+        private const string GmskSoundToken = "__GMSK__";
+
+        private void EnsureSoundWorkerStarted()
+        {
+            if (cwSoundThread == null)
+            {
+                cwSoundThread = new Thread(PlayMorseWorker) { IsBackground = true };
+                cwSoundThread.Start();
+            }
+        }
+
+        private void EnqueueCwMorseSound(string text)
+        {
+            if (!cwSoundEnabled || selectedSoundProfile == 5 || string.IsNullOrEmpty(text)) return;
+            EnsureSoundWorkerStarted();
+            if (cwSoundQueue.Count < 64)
+            {
+                cwSoundQueue.Enqueue(text);
+                cwSoundSignal.Set();
+            }
+        }
+
+        private void EnqueueGmskPacketSound(bool forcePreview = false)
+        {
+            if (!cwSoundEnabled || selectedSoundProfile == 4) return;
+            DateTime now = DateTime.UtcNow;
+            if (!forcePreview && (now - lastGmskSoundUtc).TotalMilliseconds < 150) return;
+            lastGmskSoundUtc = now;
+            EnsureSoundWorkerStarted();
+            if (cwSoundQueue.Count < 64)
+            {
+                cwSoundQueue.Enqueue(GmskSoundToken);
+                cwSoundSignal.Set();
+            }
+        }
+
+        private void PlayMorseWorker()
+        {
+            while (true)
+            {
+                cwSoundSignal.WaitOne();
+                while (cwSoundEnabled && cwSoundQueue.TryDequeue(out string item))
+                {
+                    try
+                    {
+                        int profile = selectedSoundProfile;
+                        byte[] wav = (item == GmskSoundToken)
+                            ? BuildGmskWavBytes(profile)
+                            : BuildMorseWavBytes(item, profile);
+                        if (wav != null && wav.Length > 44)
+                        {
+                            PlayWavBytes(wav);
+                        }
+                    }
+                    catch { }
+                }
+            }
+        }
+
+        private static byte[] BuildGmskWavBytes(int profile)
+        {
+            if (profile == 4) return null; // CW Only
+            const int sampleRate = 22050;
+            var samples = new List<short>(8192);
+            Action<double, int, bool> addTone = (hz, ms, decay) =>
+            {
+                int count = (sampleRate * ms) / 1000;
+                int fade = Math.Min(count / 4, (sampleRate * 6) / 1000);
+                for (int i = 0; i < count; i++)
+                {
+                    double env = 1.0;
+                    if (i < fade) env = (double)i / fade;
+                    else if (decay) env = Math.Exp(-4.5 * i / count);
+                    else if (i > count - fade) env = (double)(count - i) / fade;
+                    double v = Math.Sin(2.0 * Math.PI * hz * i / sampleRate) * env * 13000.0;
+                    samples.Add((short)v);
+                }
+            };
+            Action<int> addGap = (ms) =>
+            {
+                int count = (sampleRate * ms) / 1000;
+                for (int i = 0; i < count; i++) samples.Add(0);
+            };
+
+            if (profile == 1) // Soft Beep (600Hz) -> double beep
+            {
+                addTone(900.0, 55, false);
+                addGap(35);
+                addTone(900.0, 65, false);
+            }
+            else if (profile == 2) // High Ping (900Hz)
+            {
+                addTone(1320.0, 95, true);
+            }
+            else if (profile == 3) // Radio Bell
+            {
+                addTone(1046.5, 160, true);
+            }
+            else // Morse + Chime / GMSK Only -> pleasant dual chime
+            {
+                addTone(880.0, 65, false);
+                addGap(20);
+                addTone(1174.66, 95, true);
+            }
+            return SamplesToWavBytes(samples, sampleRate);
+        }
+
+        private static byte[] BuildMorseWavBytes(string text, int profile)
+        {
+            if (profile == 5) return null; // GMSK Only
+            const int sampleRate = 22050;
+            double freqHz = (profile == 1) ? 600.0 : (profile == 2) ? 900.0 : (profile == 3) ? 750.0 : 700.0;
+            const int ditMs = 55;
+            const int dahMs = 165;
+            const int intraGapMs = 55;
+            const int charGapMs = 140;
+            const int wordGapMs = 260;
+
+            var samples = new List<short>(8192);
+            Action<int, bool> appendTone = (ms, on) =>
+            {
+                int count = (sampleRate * ms) / 1000;
+                int fade = Math.Min(count / 4, (sampleRate * 5) / 1000);
+                for (int i = 0; i < count; i++)
+                {
+                    if (!on)
+                    {
+                        samples.Add(0);
+                    }
+                    else
+                    {
+                        double env = 1.0;
+                        if (i < fade) env = (double)i / fade;
+                        else if (i > count - fade) env = (double)(count - i) / fade;
+                        double v = Math.Sin(2.0 * Math.PI * freqHz * i / sampleRate) * env * 12000.0;
+                        samples.Add((short)v);
+                    }
+                }
+            };
+
+            string upper = text.ToUpperInvariant();
+            for (int ci = 0; ci < upper.Length; ci++)
+            {
+                char ch = upper[ci];
+                if (ch == ' ')
+                {
+                    appendTone(wordGapMs, false);
+                    continue;
+                }
+                if (!MorseAudioTable.TryGetValue(ch, out string code)) continue;
+                for (int si = 0; si < code.Length; si++)
+                {
+                    appendTone(code[si] == '-' ? dahMs : ditMs, true);
+                    if (si < code.Length - 1) appendTone(intraGapMs, false);
+                }
+                appendTone(charGapMs, false);
+            }
+
+            return SamplesToWavBytes(samples, sampleRate);
+        }
+
+        private static byte[] SamplesToWavBytes(List<short> samples, int sampleRate)
+        {
+            if (samples == null || samples.Count == 0) return null;
+            int dataBytes = samples.Count * 2;
+            using (var ms = new MemoryStream(44 + dataBytes))
+            using (var bw = new BinaryWriter(ms))
+            {
+                bw.Write(Encoding.ASCII.GetBytes("RIFF"));
+                bw.Write(36 + dataBytes);
+                bw.Write(Encoding.ASCII.GetBytes("WAVEfmt "));
+                bw.Write(16);
+                bw.Write((short)1);
+                bw.Write((short)1);
+                bw.Write(sampleRate);
+                bw.Write(sampleRate * 2);
+                bw.Write((short)2);
+                bw.Write((short)16);
+                bw.Write(Encoding.ASCII.GetBytes("data"));
+                bw.Write(dataBytes);
+                foreach (short s in samples) bw.Write(s);
+                return ms.ToArray();
+            }
+        }
+
+        private static void PlayWavBytes(byte[] wav)
+        {
+            if (Environment.OSVersion.Platform == PlatformID.Unix)
+            {
+                try
+                {
+                    var psi = new ProcessStartInfo("aplay", "-q -")
+                    {
+                        UseShellExecute = false,
+                        RedirectStandardInput = true,
+                        CreateNoWindow = true
+                    };
+                    using (var proc = Process.Start(psi))
+                    {
+                        if (proc != null)
+                        {
+                            proc.StandardInput.BaseStream.Write(wav, 0, wav.Length);
+                            proc.StandardInput.Close();
+                            proc.WaitForExit(3000);
+                            return;
+                        }
+                    }
+                }
+                catch { }
+            }
+            using (var ms = new MemoryStream(wav))
+            using (var sp = new SoundPlayer(ms))
+            {
+                sp.PlaySync();
+            }
+        }
+
+        private bool transmitBtnPaintHooked = false;
+
+        private void StyleActionButtons()
+        {
+            Action<Button, Color> styleBtn = (btn, bg) =>
+            {
+                if (btn == null) return;
+                btn.UseVisualStyleBackColor = false;
+                btn.FlatStyle = FlatStyle.Flat;
+                btn.FlatAppearance.BorderSize = 1;
+                btn.FlatAppearance.BorderColor = Color.FromArgb(148, 163, 184);
+                btn.BackColor = bg;
+                btn.ForeColor = Color.White;
+                btn.Font = new Font(btn.Font.FontFamily, btn.Font.Size, FontStyle.Bold);
+            };
+            styleBtn(TransmitButton, Color.FromArgb(30, 64, 175));        // Professional Royal Navy
+            if (TransmitButton != null && !transmitBtnPaintHooked)
+            {
+                transmitBtnPaintHooked = true;
+                TransmitButton.Paint += (s, pe) =>
+                {
+                    var btn = s as Button;
+                    if (btn == null || btn.Enabled) return;
+                    using (var bgBrush = new SolidBrush(btn.BackColor))
+                    {
+                        pe.Graphics.FillRectangle(bgBrush, btn.ClientRectangle);
+                    }
+                    using (var borderPen = new Pen(Color.FromArgb(148, 163, 184), 1))
+                    {
+                        pe.Graphics.DrawRectangle(borderPen, 0, 0, btn.Width - 1, btn.Height - 1);
+                    }
+                    TextRenderer.DrawText(
+                        pe.Graphics,
+                        btn.Text,
+                        btn.Font,
+                        btn.ClientRectangle,
+                        Color.White,
+                        TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+                };
+            }
+            styleBtn(btnSaveAllExcel, Color.FromArgb(21, 128, 61));       // Forest Green
+            styleBtn(SaveReceiveDataButton, Color.FromArgb(15, 118, 110));// Slate Teal
+            styleBtn(btn_clear, Color.FromArgb(71, 85, 105));             // Neutral Cool Slate
+        }
+
+        public static void ApplyDecoderDialogTheme(Form form, bool dark)
+        {
+            if (form == null || form.IsDisposed) return;
+            try
+            {
+                Image bg = null;
+                if (dark)
+                {
+                    if (cachedDecoderBgDark == null)
+                    {
+                        string p = FindImageAssetPath("decoder_bg_dark.png");
+                        if (p != null) cachedDecoderBgDark = Image.FromFile(p);
+                    }
+                    bg = cachedDecoderBgDark;
+                }
+                else
+                {
+                    if (cachedDecoderBgLight == null)
+                    {
+                        string p = FindImageAssetPath("decoder_bg_light.png");
+                        if (p != null) cachedDecoderBgLight = Image.FromFile(p);
+                    }
+                    bg = cachedDecoderBgLight;
+                }
+                if (bg != null)
+                {
+                    form.BackgroundImage = bg;
+                    form.BackgroundImageLayout = ImageLayout.Stretch;
+                }
+                form.BackColor = dark ? Color.FromArgb(15, 23, 42) : Color.FromArgb(241, 245, 249);
+                form.ForeColor = dark ? Color.FromArgb(226, 232, 240) : Color.FromArgb(15, 23, 42);
+                StyleDecoderChildControls(form.Controls, dark);
+            }
+            catch { }
+        }
+
+        private static void StyleDecoderChildControls(Control.ControlCollection controls, bool dark)
+        {
+            Color textFg = dark ? Color.FromArgb(226, 232, 240) : Color.FromArgb(15, 23, 42);
+            Color rtbBg = dark ? Color.FromArgb(24, 36, 58) : Color.FromArgb(244, 247, 250);
+            Color inputBg = dark ? Color.FromArgb(51, 65, 85) : Color.White;
+            Color btnBg = dark ? Color.FromArgb(51, 65, 85) : SystemColors.Control;
+
+            foreach (Control c in controls)
+            {
+                if (c is GroupBox || c is Label || c is CheckBox || c is RadioButton)
+                {
+                    c.BackColor = Color.Transparent;
+                    if (c.ForeColor == SystemColors.ControlText || c.ForeColor == Color.Black ||
+                        c.ForeColor == Color.FromArgb(226, 232, 240) || c.ForeColor == Color.FromArgb(15, 23, 42))
+                    {
+                        c.ForeColor = textFg;
+                    }
+                }
+                else if (c is RichTextBox)
+                {
+                    c.BackColor = rtbBg;
+                    c.ForeColor = textFg;
+                }
+                else if (c is TextBox || c is MaskedTextBox || c is ComboBox || c is NumericUpDown)
+                {
+                    c.BackColor = inputBg;
+                    c.ForeColor = textFg;
+                }
+                else if (c is Button && c.BackColor == SystemColors.Control)
+                {
+                    c.BackColor = btnBg;
+                    c.ForeColor = textFg;
+                }
+
+                if (c.HasChildren)
+                {
+                    StyleDecoderChildControls(c.Controls, dark);
+                }
+            }
+        }
+
+        private void ApplyThemeToControls(Control.ControlCollection controls, bool dark, Color cardBg, Color inputBg, Color btnBg, Color textFg)
+        {
+            foreach (Control c in controls)
+            {
+                if (c == panelOrgHeader || c == panelCwLive || c == freqLabel ||
+                    c == btnThemeToggle || c == btnApplyFreq || c == btnSendPing ||
+                    c == btnCwSoundToggle || c == cmbSoundProfile ||
+                    c == SaveReceiveDataButton || c == btnSaveAllExcel ||
+                    c == btn_clear || c == TransmitButton || c == btnApplyCmdParams ||
+                    c == lblPongStatus || c == lblCwMainState)
+                {
+                    continue;
+                }
+
+                if (c.Name == "pnlRsvControls")
+                {
+                    c.BackColor = Color.Transparent;
+                }
+                else if (c == panelPongBox)
+                {
+                    c.BackColor = dark ? Color.FromArgb(30, 44, 70) : Color.FromArgb(236, 242, 248);
+                    c.ForeColor = textFg;
+                }
+                else if (c is TabPage)
+                {
+                    c.BackColor = dark ? Color.FromArgb(15, 23, 42) : Color.FromArgb(240, 240, 234);
+                    c.ForeColor = textFg;
+                }
+                else if (c is GroupBox || c is RadioButton || c is CheckBox || c is Label)
+                {
+                    c.BackColor = Color.Transparent;
+                    if (c == lblPongCount)
+                    {
+                        c.ForeColor = dark ? Color.FromArgb(203, 213, 225) : Color.Black;
+                    }
+                    else if (c == lblRsvHexPreview || c == lblPktHexPreview)
+                    {
+                        c.ForeColor = dark ? Color.FromArgb(147, 197, 253) : Color.Black;
+                    }
+                    else if (c != lblCwMainRssi && c != lblCwMainLive && c != lblCwMainLast)
+                    {
+                        c.ForeColor = textFg;
+                    }
+                }
+                else if (c is TextBox || c is MaskedTextBox || c is ComboBox || c is NumericUpDown)
+                {
+                    c.BackColor = inputBg;
+                    c.ForeColor = textFg;
+                }
+                else if (c is RichTextBox)
+                {
+                    if (c == PongRxTextBox)
+                    {
+                        c.BackColor = dark ? Color.FromArgb(36, 52, 82) : Color.FromArgb(241, 245, 249);
+                        c.ForeColor = dark ? Color.FromArgb(167, 243, 208) : Color.Black;
+                    }
+                    else
+                    {
+                        c.BackColor = dark ? Color.FromArgb(24, 36, 58) : Color.FromArgb(244, 247, 250);
+                        c.ForeColor = dark ? Color.FromArgb(241, 245, 249) : Color.Black;
+                    }
+                }
+                else if (c is Button)
+                {
+                    c.BackColor = btnBg;
+                    c.ForeColor = textFg;
+                }
+
+                if (c.HasChildren)
+                {
+                    ApplyThemeToControls(c.Controls, dark, cardBg, inputBg, btnBg, textFg);
+                }
+            }
         }
 
         private static bool TryParseRsvDurationSeconds(string raw, out uint rsvSec)

@@ -21,6 +21,7 @@ namespace OpenBirdsOperation
         public inputDialogDigipeater()
         {
             InitializeComponent();
+            operationMain.ApplyDecoderDialogTheme(this, operationMain.IsDarkThemeActive);
         }
 
         private void btn_cancel_Click(object sender, EventArgs e)

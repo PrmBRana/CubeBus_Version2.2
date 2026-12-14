@@ -36,7 +36,36 @@ namespace OpenBirdsOperation
         public inputDialogCamera()
         {
             InitializeComponent();
+            operationMain.ApplyDecoderDialogTheme(this, operationMain.IsDarkThemeActive);
+            LoadS2sDefaultLogo();
             InitMultiImageNavButtons();
+        }
+
+        private void LoadS2sDefaultLogo()
+        {
+            try
+            {
+                if (pictureBox_img == null) return;
+                string[] candidates = new[]
+                {
+                    Path.Combine(Application.StartupPath, "Images", "s2s_logo.png"),
+                    Path.Combine(Application.StartupPath, "OpenBirdsOperation", "Images", "s2s_logo.png"),
+                    Path.Combine(Application.StartupPath, "..", "..", "Images", "s2s_logo.png"),
+                    Path.Combine(Application.StartupPath, "..", "..", "..", "Images", "s2s_logo.png")
+                };
+                foreach (string p in candidates)
+                {
+                    if (File.Exists(p))
+                    {
+                        Image logo = Image.FromFile(p);
+                        pictureBox_img.Image = logo;
+                        pictureBox_img.InitialImage = logo;
+                        pictureBox_img.SizeMode = PictureBoxSizeMode.Zoom;
+                        break;
+                    }
+                }
+            }
+            catch { }
         }
 
         private void InitMultiImageNavButtons()
