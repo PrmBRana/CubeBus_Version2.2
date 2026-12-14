@@ -32,6 +32,8 @@ namespace OpenBirdsOperation
         Label lblTargetImg;
         NumericUpDown numTargetImg;
         Button btnDlTargetImg;
+        Button btnFetchPair;
+        Button btnDecodeCamLog;
 
         public inputDialogCamera()
         {
@@ -72,27 +74,48 @@ namespace OpenBirdsOperation
         {
             lblTargetImg = new Label
             {
-                Text = "Img#:",
+                Text = "ID:",
                 AutoSize = true,
                 Font = new Font("Microsoft Sans Serif", 8F, FontStyle.Bold),
-                Location = new Point(Math.Max(10, groupBox1.Width - 275), 17),
+                Location = new Point(Math.Max(10, groupBox1.Width - 430), 17),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
             };
             numTargetImg = new NumericUpDown
             {
-                Minimum = 0,
-                Maximum = 50,
-                Value = 0,
-                Size = new Size(42, 20),
+                Minimum = 1,
+                Maximum = 255,
+                Value = 1,
+                Size = new Size(44, 20),
                 Font = new Font("Consolas", 8.5F, FontStyle.Bold),
-                Location = new Point(Math.Max(45, groupBox1.Width - 235), 14),
+                Location = new Point(Math.Max(35, groupBox1.Width - 404), 14),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right
+            };
+            btnFetchPair = new Button
+            {
+                Text = "Fetch Pair",
+                Size = new Size(72, 22),
+                Location = new Point(Math.Max(82, groupBox1.Width - 355), 14),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                BackColor = Color.FromArgb(13, 148, 136),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Microsoft Sans Serif", 7.8F, FontStyle.Bold)
+            };
+            btnFetchPair.Click += (s, e) =>
+            {
+                if (formMain != null)
+                {
+                    int pairId = Math.Max(1, Math.Min(255, (int)numTargetImg.Value));
+                    ResetForNewDownload();
+                    groupBox1.Text = $"Image Parser — Fetching Pair #{pairId} (CC {pairId:X2} 00)...";
+                    formMain.TransmitFetchCamPairCommand(pairId);
+                }
             };
             btnDlTargetImg = new Button
             {
                 Text = "DL Img",
-                Size = new Size(58, 22),
-                Location = new Point(Math.Max(90, groupBox1.Width - 188), 14),
+                Size = new Size(56, 22),
+                Location = new Point(Math.Max(158, groupBox1.Width - 278), 14),
                 Anchor = AnchorStyles.Top | AnchorStyles.Right,
                 BackColor = Color.FromArgb(37, 99, 235),
                 ForeColor = Color.White,
@@ -111,6 +134,18 @@ namespace OpenBirdsOperation
                     formMain.TransmitRealCameraCommand(imgNum);
                 }
             };
+            btnDecodeCamLog = new Button
+            {
+                Text = "Decode Log",
+                Size = new Size(78, 22),
+                Location = new Point(Math.Max(218, groupBox1.Width - 216), 14),
+                Anchor = AnchorStyles.Top | AnchorStyles.Right,
+                BackColor = Color.FromArgb(109, 40, 217),
+                ForeColor = Color.White,
+                FlatStyle = FlatStyle.Flat,
+                Font = new Font("Microsoft Sans Serif", 7.8F, FontStyle.Bold)
+            };
+            btnDecodeCamLog.Click += (s, e) => DecodeCamLogFromTextBox();
 
             btnPrevImg = new Button
             {
@@ -148,14 +183,64 @@ namespace OpenBirdsOperation
 
             groupBox1.Controls.Add(lblTargetImg);
             groupBox1.Controls.Add(numTargetImg);
+            groupBox1.Controls.Add(btnFetchPair);
             groupBox1.Controls.Add(btnDlTargetImg);
+            groupBox1.Controls.Add(btnDecodeCamLog);
             groupBox1.Controls.Add(btnPrevImg);
             groupBox1.Controls.Add(btnNextImg);
             lblTargetImg.BringToFront();
             numTargetImg.BringToFront();
+            btnFetchPair.BringToFront();
             btnDlTargetImg.BringToFront();
+            btnDecodeCamLog.BringToFront();
             btnPrevImg.BringToFront();
             btnNextImg.BringToFront();
+        }
+
+        private void DecodeCamLogFromTextBox()
+        {
+            try
+            {
+                string raw = rTBox_cam_raw_data != null ? rTBox_cam_raw_data.Text : "";
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    MessageBox.Show("Paste or receive Camera Log hex data (CA D8 ... CA D9) first.", "Camera Log Decoder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+
+                var bytes = new List<byte>();
+                var jsonHexMatches = Regex.Matches(raw, "\"hex\"\\s*:\\s*\"([0-9a-fA-F]+)\"");
+                if (jsonHexMatches.Count > 0)
+                {
+                    foreach (Match m in jsonHexMatches)
+                    {
+                        string hx = m.Groups[1].Value;
+                        for (int i = 0; i + 1 < hx.Length; i += 2)
+                            bytes.Add(Convert.ToByte(hx.Substring(i, 2), 16));
+                    }
+                }
+                else
+                {
+                    string cleanHex = Regex.Replace(raw, @"[^0-9A-Fa-f]", "");
+                    for (int i = 0; i + 1 < cleanHex.Length; i += 2)
+                        bytes.Add(Convert.ToByte(cleanHex.Substring(i, 2), 16));
+                }
+
+                var info = GsExcelLogger.DecodeCamLogPayload(bytes.ToArray());
+                if (info == null || !info.HasAnySummary)
+                {
+                    MessageBox.Show("Could not find a valid Camera Log frame (CA D8 ... CA D9) in the input.", "Camera Log Decoder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                string report = info.FormatDetailedReport();
+                rTBox_cam_raw_data.AppendText("\n\n" + report + "\n");
+                MessageBox.Show(report, "Camera Log Decoded", MessageBoxButtons.OK, MessageBoxIcon.Information);
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show("Camera Log decode error: " + ex.Message, "Camera Log Decoder", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
         }
 
         private void ShowCurrentImage(int chunksFound = 0, int totalExpected = 0)

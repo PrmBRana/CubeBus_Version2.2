@@ -2813,9 +2813,11 @@ static size_t camera_capture_for_cmd(const uint8_t *cmd13)
   if (cmd13 != NULL && cmd13[1] == CMD_TYPE_CAMERA &&
       cmd13[2] == 0x1DU && cmd13[3] == 0xD3U && cmd13[4] == 0xF3U)
     {
-      uint8_t cc_cmd[3] = { 0xCCU, cmd13[12], 0x00U };
+      uint8_t pair_id = (cmd13[5] != 0x00U) ? cmd13[5]
+                      : ((cmd13[12] != 0x00U) ? cmd13[12] : 0x01U);
+      uint8_t cc_cmd[3] = { 0xCCU, pair_id, 0x00U };
       printf("[OBC] Camera fetch stored pair #%u -> sending CC %02X 00\n",
-             (unsigned)cmd13[12], cc_cmd[1]);
+             (unsigned)pair_id, cc_cmd[1]);
       return camera_lpuart1_op(cc_cmd, 3, true, true);
     }
 
@@ -5886,7 +5888,9 @@ static void process_ground_commands(void)
 
         if (is_real_cam_cap)
           {
-            if (rsv_delay_sec > 0U)
+            bool is_cam_payload_op = (rx_cmd.cmd[1] == CMD_TYPE_CAMERA &&
+                                      (rx_cmd.cmd[2] == 0x1DU || rx_cmd.cmd[2] == 0x1EU));
+            if (!is_cam_payload_op && rsv_delay_sec > 0U)
               {
                 printf("[OBC] Camera command reserved for +%lu s\n", (unsigned long)rsv_delay_sec);
                 bool qok = rsv_enqueue_command(rx_cmd.cmd, rsv_delay_sec);

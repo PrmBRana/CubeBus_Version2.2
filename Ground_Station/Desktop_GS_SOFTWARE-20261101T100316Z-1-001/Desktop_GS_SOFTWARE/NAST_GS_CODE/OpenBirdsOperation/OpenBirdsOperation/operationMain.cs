@@ -1145,12 +1145,22 @@ namespace OpenBirdsOperation
                     Sending_command = normHex;
                     Command_HEX.Text = normHex;
                 }
-                else if (normHex.StartsWith("53 04 1D D3 F3 ") && normHex.Length >= 38 && normHex.EndsWith(" 00"))
+                else if (normHex.StartsWith("53 04 1D D3 F3 "))
                 {
-                    // Fetch Pair of Cam Images (CC <idx> 00) is 1-based: always start from CC 01 00, never CC 00 00
-                    normHex = normHex.Substring(0, normHex.Length - 2) + "01";
-                    Sending_command = normHex;
-                    Command_HEX.Text = normHex;
+                    // Fetch Pair of Cam Images (53 04 1D D3 F3 <id> 00 00 00 00 00 00 00):
+                    // <id> is in byte 5 (1-based: 01..FF), bytes 6..12 must be 00 so OBC never treats bytes 9..12 as reservation
+                    string[] ft = normHex.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+                    if (ft.Length == 13)
+                    {
+                        string idHex = ft[5];
+                        if (idHex == "00")
+                        {
+                            idHex = (ft[12] != "00") ? ft[12] : "01";
+                        }
+                        normHex = $"53 04 1D D3 F3 {idHex} 00 00 00 00 00 00 00";
+                        Sending_command = normHex;
+                        Command_HEX.Text = normHex;
+                    }
                 }
 
                 if (TncPortConnected)
@@ -1386,6 +1396,14 @@ namespace OpenBirdsOperation
         {
             Command_HEX.Text = "53 04 CC 5E BC 00 00 00 00 00 00 00 00";
             Comments.Text = "Real Camera Capture to Flash (MSN+0xCA -> ADCS / CAMON)";
+            var _ = Transmit_async();
+        }
+
+        public void TransmitFetchCamPairCommand(int pairId)
+        {
+            int idx = Math.Max(1, Math.Min(255, pairId));
+            Command_HEX.Text = string.Format("53 04 1D D3 F3 {0:X2} 00 00 00 00 00 00 00", idx);
+            Comments.Text = string.Format("Fetch Pair of Cam Images from Camera (CC {0:X2} 00)", idx);
             var _ = Transmit_async();
         }
 
@@ -3994,8 +4012,9 @@ namespace OpenBirdsOperation
             syncingCmdFields = true;
             try
             {
+                bool isCamFetchPair = (b[0] == 0x53 && b[1] == 0x04 && b[2] == 0x1D && b[3] == 0xD3 && b[4] == 0xF3);
                 uint addr = ((uint)b[7] << 24) | ((uint)b[8] << 16) | ((uint)b[9] << 8) | b[10];
-                ushort pkts = (ushort)((b[11] << 8) | b[12]);
+                ushort pkts = isCamFetchPair ? (ushort)(b[5] > 0 ? b[5] : 1) : (ushort)((b[11] << 8) | b[12]);
 
                 if (txtStartAddr != null && (forceOverwriteInputs || !txtStartAddr.Focused))
                 {
@@ -5888,8 +5907,8 @@ namespace OpenBirdsOperation
                 if (bytes[0] == 0x53 && bytes[1] == 0x04 && bytes[2] == 0x1D && bytes[3] == 0xD3 && bytes[4] == 0xF3)
                 {
                     int idx = Math.Max(1, Math.Min(255, (int)count));
-                    bytes[11] = 0x00;
-                    bytes[12] = (byte)idx;
+                    bytes[5] = (byte)idx;
+                    for (int i = 6; i < 13; i++) bytes[i] = 0x00;
                 }
                 else
                 {
