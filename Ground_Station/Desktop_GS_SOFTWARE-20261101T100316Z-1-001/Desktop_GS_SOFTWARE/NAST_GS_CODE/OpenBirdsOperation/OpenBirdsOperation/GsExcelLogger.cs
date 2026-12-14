@@ -2067,6 +2067,61 @@ namespace OpenBirdsOperation
                 result.CreatedFiles.Add(pLog);
             }
 
+            // Also auto-save/sync in the reference Storage/ folder structure:
+            // LOG_DETAILS/<yyyyMMdd>/<ts>_LOG_raw.txt, CAM_DETAILS/<ts>_CAM_Data_Verification.xlsx + _cam_image.png,
+            // MSN_LOG/<ts>_MSN_LOG_Data_Verification.xlsx, CW_DETAILS/<ts>_CW_Beacon_Data.xlsx
+            try
+            {
+                string storageRoot = operationMain.ResolveStorageDir("");
+                string ts = sessionStart.ToString("yyyyMMdd_HHmmss");
+                string dateDir = sessionStart.ToString("yyyyMMdd");
+
+                if (!string.IsNullOrWhiteSpace(rawConsoleText))
+                {
+                    string logDir = Path.Combine(storageRoot, "LOG_DETAILS", dateDir);
+                    if (!Directory.Exists(logDir)) Directory.CreateDirectory(logDir);
+                    string logFile = Path.Combine(logDir, ts + "_LOG_raw.txt");
+                    string tmpLog = logFile + ".tmp";
+                    File.WriteAllText(tmpLog, rawConsoleText, Encoding.UTF8);
+                    if (File.Exists(logFile)) File.Delete(logFile);
+                    File.Move(tmpLog, logFile);
+                }
+
+                if (camSnap.Count > 0)
+                {
+                    string camDir = Path.Combine(storageRoot, "CAM_DETAILS");
+                    if (!Directory.Exists(camDir)) Directory.CreateDirectory(camDir);
+                    string camXlsx = Path.Combine(camDir, ts + "_CAM_Data_Verification.xlsx");
+                    byte[] camImg = ReassembleCameraBytes(camSnap);
+                    WriteCameraExcel(camXlsx, camSnap, camLoss, camImg);
+                    if (camImg != null && camImg.Length >= 4)
+                    {
+                        string camPng = Path.Combine(camDir, ts + "_cam_image.png");
+                        SaveCameraImagePng(camPng, camImg);
+                    }
+                }
+
+                if (cwSnap.Count > 0 || cwRawSnap.Count > 0)
+                {
+                    string cwDir = Path.Combine(storageRoot, "CW_DETAILS");
+                    if (!Directory.Exists(cwDir)) Directory.CreateDirectory(cwDir);
+                    string cwXlsx = Path.Combine(cwDir, ts + "_CW_Beacon_Data.xlsx");
+                    WriteCwBeaconExcel(cwXlsx, cwSnap, cwRawSnap);
+                }
+
+                var msnLogPkts = otherFlashSnap.Where(p =>
+                    string.Equals(p.Mission, "CAM_LOG", StringComparison.OrdinalIgnoreCase) ||
+                    (p.FlashAddr >= 0x06400000UL && p.FlashAddr < 0x06800000UL)).ToList();
+                if (msnLogPkts.Count > 0)
+                {
+                    string msnLogDir = Path.Combine(storageRoot, "MSN_LOG");
+                    if (!Directory.Exists(msnLogDir)) Directory.CreateDirectory(msnLogDir);
+                    string msnLogXlsx = Path.Combine(msnLogDir, ts + "_MSN_LOG_Data_Verification.xlsx");
+                    WriteMsnLogExcel(msnLogXlsx, msnLogPkts);
+                }
+            }
+            catch { }
+
             return result;
         }
 
@@ -2491,6 +2546,23 @@ namespace OpenBirdsOperation
         {
             using (var pkg = new ExcelPackage())
             {
+                // Sheet 1: Raw_Data (matches reference Beacon_details.xlsx order)
+                var wsRef = pkg.Workbook.Worksheets.Add("Raw_Data");
+                string[] refHdrs = { "SN", "Date", "Time", "Raw Data", "Beacon Type" };
+                for (int c = 0; c < refHdrs.Length; c++) wsRef.Cells[1, c + 1].Value = refHdrs[c];
+                StyleHeaderRow(wsRef, refHdrs.Length, Color.FromArgb(21, 128, 61));
+                int rRef = 2;
+                foreach (var b in beacons)
+                {
+                    wsRef.Cells[rRef, 1].Value = b.Index.ToString("D2");
+                    wsRef.Cells[rRef, 2].Value = b.TimestampUtc.ToString("yyyy-MM-dd");
+                    wsRef.Cells[rRef, 3].Value = b.TimestampUtc.ToString("HH:mm:ss");
+                    wsRef.Cells[rRef, 4].Value = b.RawText ?? "";
+                    wsRef.Cells[rRef, 5].Value = b.CwType ?? "";
+                    rRef++;
+                }
+                ApplyBordersAndAutoFit(wsRef, 100);
+
                 var ws = pkg.Workbook.Worksheets.Add("CW_Beacon_Telemetry");
                 string[] hdrs = {
                     "SN", "Timestamp (UTC)", "Elapsed (s)", "Interval (s)", "CW Type",
@@ -2731,6 +2803,22 @@ namespace OpenBirdsOperation
         {
             using (var pkg = new ExcelPackage())
             {
+                // Sheet 1: Data (matches reference CAM_Data_Verification.xlsx order & columns)
+                var wsData = pkg.Workbook.Worksheets.Add("Data");
+                string[] dataHdrs = { "Packet Type", "Packet Number", "Count Packet", "Raw Data" };
+                for (int c = 0; c < dataHdrs.Length; c++) wsData.Cells[1, c + 1].Value = dataHdrs[c];
+                StyleHeaderRow(wsData, dataHdrs.Length, Color.FromArgb(13, 148, 136));
+                int dr = 2;
+                foreach (var ch in chunks)
+                {
+                    wsData.Cells[dr, 1].Value = "0C";
+                    wsData.Cells[dr, 2].Value = (ch.PktNum & 0xFF).ToString("X2");
+                    wsData.Cells[dr, 3].Value = dr - 1;
+                    wsData.Cells[dr, 4].Value = ch.RawHex ?? "";
+                    dr++;
+                }
+                ApplyBordersAndAutoFit(wsData, 100);
+
                 var ws = pkg.Workbook.Worksheets.Add("Camera_Chunks");
                 string[] hdrs = {
                     "SN", "Timestamp (UTC)", "Elapsed (s)", "Flash Source", "Call Sign",
@@ -2952,6 +3040,55 @@ namespace OpenBirdsOperation
 
                 SavePackageSafe(pkg, path);
             }
+        }
+
+        public static void WriteMsnLogExcel(string path, List<FlashChunkRecord> packets)
+        {
+            using (var pkg = new ExcelPackage())
+            {
+                var ws = pkg.Workbook.Worksheets.Add("Raw_Data");
+                ws.Cells[1, 1].Value = "Packet Type";
+                ws.Cells[1, 2].Value = "Packet Number";
+                ws.Cells[1, 3].Value = "Count Packet";
+                ws.Cells[1, 4].Value = "Raw Data";
+                for (int i = 1; i <= 20; i++)
+                {
+                    ws.Cells[1, 4 + i].Value = (i == 6) ? "ADDD_6" : $"ADDR_{i}";
+                }
+                StyleHeaderRow(ws, 24, Color.FromArgb(30, 58, 138));
+
+                int r = 2;
+                foreach (var p in packets)
+                {
+                    ws.Cells[r, 1].Value = "0A";
+                    ws.Cells[r, 2].Value = (p.PktNum & 0xFF).ToString("X2");
+                    ws.Cells[r, 3].Value = r - 1;
+                    ws.Cells[r, 4].Value = p.RawHex ?? "";
+                    r++;
+                }
+                ApplyBordersAndAutoFit(ws, 100);
+                SavePackageSafe(pkg, path);
+            }
+        }
+
+        public static void SaveCameraImagePng(string path, byte[] imgBytes)
+        {
+            if (imgBytes == null || imgBytes.Length == 0) return;
+            string tmp = path + ".tmp";
+            try
+            {
+                using (var ms = new MemoryStream(imgBytes))
+                using (var img = Image.FromStream(ms))
+                {
+                    img.Save(tmp, System.Drawing.Imaging.ImageFormat.Png);
+                }
+            }
+            catch
+            {
+                File.WriteAllBytes(tmp, imgBytes);
+            }
+            if (File.Exists(path)) File.Delete(path);
+            File.Move(tmp, path);
         }
 
         private static bool HasMagicLE(byte[] data, uint magic)

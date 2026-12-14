@@ -331,7 +331,7 @@ namespace OpenBirdsOperation
             Tuple.Create("530ACC5EBD0000000000000000", "Run Camera Mission QVGA (0xCA -> ADCS -> CAM)", "Camera"),
             Tuple.Create("53041ED3F30000000000000000", "Delete Cam Stored Data in Camera Payload (0xCD)", "Camera"),
             Tuple.Create("53041DD3F20000000000000000", "Fetch Camera Logs from Camera Payload (0xCB)", "Camera"),
-            Tuple.Create("53041DD3F30000000000000000", "Fetch Pair of Cam Images from Camera (CC <idx> 00)", "Camera"),
+            Tuple.Create("53041DD3F30000000000000001", "Fetch Pair of Cam Images from Camera (CC <idx> 00)", "Camera"),
             Tuple.Create("5303CC5EBD0000000000000000", "Run ADCS Mode 1 (Gyro+Mag only)", "ADCS"),
             Tuple.Create("5306CC5EBD0000000000000000", "Run ADCS Mode 2 (Detumbling EKF B-dot + 2 MTQ)", "ADCS"),
             Tuple.Create("5305CC5EBD0000000000000000", "Run EPDM-1min Mission", "EPDM"),
@@ -434,7 +434,7 @@ namespace OpenBirdsOperation
             AddCommandRow(dataGridView1, "530ACC5EBD0000000000000000", "Run Camera Mission QVGA (0xCA -> ADCS -> CAM)", "Camera");
             AddCommandRow(dataGridView1, "53041ED3F30000000000000000", "Delete Cam Stored Data in Camera Payload (0xCD)", "Camera");
             AddCommandRow(dataGridView1, "53041DD3F20000000000000000", "Fetch Camera Logs from Camera Payload (0xCB)", "Camera");
-            AddCommandRow(dataGridView1, "53041DD3F30000000000000000", "Fetch Pair of Cam Images from Camera (CC <idx> 00)", "Camera");
+            AddCommandRow(dataGridView1, "53041DD3F30000000000000001", "Fetch Pair of Cam Images from Camera (CC <idx> 00)", "Camera");
             AddCommandRow(dataGridView1, "5303CC5EBD0000000000000000", "Run ADCS Mission (Instant)", "ADCS");
             AddCommandRow(dataGridView1, "5305CC5EBD0000000000000000", "Run EPDM Mission (Instant)", "EPDM");
             AddCommandRow(dataGridView1, "5301DEEFAA0000000000000000", "Antenna Deployment (Stop All 30m -> 10s Burn PA8+PA15 & Flag=1)", "OBC");

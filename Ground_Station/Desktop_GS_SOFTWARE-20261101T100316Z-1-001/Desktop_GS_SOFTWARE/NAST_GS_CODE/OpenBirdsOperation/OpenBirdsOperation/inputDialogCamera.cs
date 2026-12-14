@@ -780,10 +780,9 @@ namespace OpenBirdsOperation
                 }
                 else
                 {
-                    string ext = (imageBytes != null && imageBytes.Length >= 2 && imageBytes[0] == 0xFF && imageBytes[1] == 0xD8) ? ".jpg" : ".png";
-                    string fileName = time + "_cam_image" + ext;
+                    string fileName = time + "_cam_image.png";
                     string absolutePath = System.IO.Path.Combine(savingCAMRootPath, fileName);
-                    File.WriteAllBytes(absolutePath, imageBytes);
+                    GsExcelLogger.SaveCameraImagePng(absolutePath, imageBytes);
 
                     MessageBox.Show(
                         $"Image Stored in {absolutePath}",

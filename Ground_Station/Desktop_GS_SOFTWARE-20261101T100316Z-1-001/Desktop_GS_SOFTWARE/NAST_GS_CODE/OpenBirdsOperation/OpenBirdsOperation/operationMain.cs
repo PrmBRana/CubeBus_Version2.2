@@ -1067,9 +1067,10 @@ namespace OpenBirdsOperation
                 return;
             }
 
-            if ((cmdBytes[1] == "03" || cmdBytes[1] == "04" || cmdBytes[1] == "05" ||
-                 cmdBytes[1] == "06" || cmdBytes[1] == "07" || cmdBytes[1] == "08" ||
-                 cmdBytes[1] == "09" || cmdBytes[1] == "0A") &&
+            if ((cmdBytes[1] == "03" || cmdBytes[1] == "05" || cmdBytes[1] == "06" ||
+                 cmdBytes[1] == "07" || cmdBytes[1] == "08" ||
+                 ((cmdBytes[1] == "04" || cmdBytes[1] == "09" || cmdBytes[1] == "0A") &&
+                  cmdBytes[2] != "1D" && cmdBytes[2] != "1E")) &&
                 uint.TryParse(cmdBytes[9] + cmdBytes[10] + cmdBytes[11] + cmdBytes[12],
                               NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint txRsvSec) &&
                 txRsvSec > 0u)
@@ -1144,6 +1145,13 @@ namespace OpenBirdsOperation
                     Sending_command = normHex;
                     Command_HEX.Text = normHex;
                 }
+                else if (normHex.StartsWith("53 04 1D D3 F3 ") && normHex.Length >= 38 && normHex.EndsWith(" 00"))
+                {
+                    // Fetch Pair of Cam Images (CC <idx> 00) is 1-based: always start from CC 01 00, never CC 00 00
+                    normHex = normHex.Substring(0, normHex.Length - 2) + "01";
+                    Sending_command = normHex;
+                    Command_HEX.Text = normHex;
+                }
 
                 if (TncPortConnected)
                 {
@@ -1193,6 +1201,7 @@ namespace OpenBirdsOperation
                     if (plutoSdrConnected && plutoSdrLink != null && plutoSdrLink.IsConnected)
                     {
                         if (cleanHex.StartsWith("53 04 CC 5E BD") ||
+                            cleanHex.StartsWith("53 04 1D D3 F3") ||
                             cleanHex.StartsWith("53 01 1D D2 F5") ||
                             cleanHex.StartsWith("53 01 1D D2 F6") ||
                             cleanHex.StartsWith("53 01 1D D4 F5") ||
@@ -1213,6 +1222,8 @@ namespace OpenBirdsOperation
                         }
                         plutoSdrLink.TransmitPayload(payloadBytes, cleanHex);
                         sessionExcelLogger.RecordLinkEvent("CMD_TX", cleanHex + (string.IsNullOrWhiteSpace(Sending_coments) ? "" : " | " + Sending_coments));
+                        AppendUplinkToAddressDataExcel(cleanHex);
+                        MarkExcelDirtyAndRefreshCounter();
                         if (cleanHex.StartsWith("53 01 1D D1 F5"))
                         {
                             RecordPingSent();
@@ -1251,6 +1262,7 @@ namespace OpenBirdsOperation
                         else
                         {
                             if (cleanHex.StartsWith("53 04 CC 5E BD") ||
+                                cleanHex.StartsWith("53 04 1D D3 F3") ||
                                 cleanHex.StartsWith("53 01 1D D2 F5") ||
                                 cleanHex.StartsWith("53 01 1D D2 F6"))
                             {
@@ -1265,6 +1277,8 @@ namespace OpenBirdsOperation
 
                         TncPort.WriteLine(uplinkCommand);
                         sessionExcelLogger.RecordLinkEvent("CMD_TX", cleanHex + (string.IsNullOrWhiteSpace(Sending_coments) ? "" : " | " + Sending_coments));
+                        AppendUplinkToAddressDataExcel(cleanHex);
+                        MarkExcelDirtyAndRefreshCounter();
                         if (cleanHex.StartsWith("53 01 1D D1 F5"))
                         {
                             RecordPingSent();
@@ -2240,6 +2254,74 @@ namespace OpenBirdsOperation
             }
             catch { }
             return ResolveStorageDir("LOG_DETAILS");
+        }
+
+        private static readonly object _addressExcelLock = new object();
+
+        private void AppendUplinkToAddressDataExcel(string cleanHex)
+        {
+            if (string.IsNullOrWhiteSpace(cleanHex)) return;
+            string hexCmd = cleanHex.StartsWith("HEX ") ? cleanHex.Substring(4).Trim() : cleanHex.Trim();
+            string[] toks = hexCmd.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (toks.Length < 5 || toks[0] != "53") return;
+
+            // Map command to Address_Data.xlsx section start column:
+            // 1 = HK Data, 6 = ADCS, 11 = Camera, 16 = EPDM, 21 = Digipeater
+            int colStart = 1;
+            string mcu = toks[1];
+            string op1 = toks[3];
+            string op2 = toks[4];
+            if (mcu == "03" || mcu == "06" || op2 == "F8" || op2 == "FC") colStart = 6;       // ADCS
+            else if (mcu == "04" || mcu == "09" || mcu == "0A" || op2 == "F5" || op2 == "F6" || (op1 == "D3" && (op2 == "F2" || op2 == "F3"))) colStart = 11; // Camera
+            else if (mcu == "05" || mcu == "07" || mcu == "08" || op2 == "F7") colStart = 16; // EPDM
+            else if (mcu == "02" || op2 == "F9") colStart = 21;                               // Digipeater
+
+            string pktCountStr = "";
+            if (toks.Length >= 13 &&
+                int.TryParse(toks[11] + toks[12], NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int pkts) &&
+                pkts > 0)
+            {
+                pktCountStr = pkts.ToString(CultureInfo.InvariantCulture);
+            }
+
+            string ts = "#(" + DateTime.UtcNow.ToString("yyyy/MM/dd HH:mm:ss") + ")";
+            Task.Run(() =>
+            {
+                lock (_addressExcelLock)
+                {
+                    try
+                    {
+                        string folderPathAddr = ResolveStorageDir("ADDRESS_DETAILS");
+                        string absolutePathAddr = Path.Combine(folderPathAddr, "Address_Data.xlsx");
+                        if (!File.Exists(absolutePathAddr)) return;
+
+                        ExcelPackage.LicenseContext = OfficeOpenXml.LicenseContext.NonCommercial;
+                        using (var package = new ExcelPackage(new FileInfo(absolutePathAddr)))
+                        {
+                            ExcelWorksheet ws = package.Workbook.Worksheets["Address_Information"] ?? (package.Workbook.Worksheets.Count > 0 ? package.Workbook.Worksheets[0] : null);
+                            if (ws == null) return;
+
+                            int nextRow = 3;
+                            while (ws.Cells[nextRow, colStart].Value != null ||
+                                   ws.Cells[nextRow, colStart + 1].Value != null ||
+                                   ws.Cells[nextRow, colStart + 2].Value != null)
+                            {
+                                nextRow++;
+                            }
+
+                            ws.Cells[nextRow, colStart].Value = (nextRow - 2).ToString(CultureInfo.InvariantCulture);
+                            ws.Cells[nextRow, colStart + 1].Value = ts;
+                            ws.Cells[nextRow, colStart + 2].Value = hexCmd;
+                            if (!string.IsNullOrEmpty(pktCountStr))
+                            {
+                                ws.Cells[nextRow, colStart + 3].Value = pktCountStr;
+                            }
+                            package.Save();
+                        }
+                    }
+                    catch { }
+                }
+            });
         }
 
         private string GetOrCreateAutoSaveSessionFolder()
@@ -5803,8 +5885,17 @@ namespace OpenBirdsOperation
             byte[] bytes = ParseCommandHexBytes();
             if (bytes != null)
             {
-                bytes[11] = (byte)((count >> 8) & 0xFF);
-                bytes[12] = (byte)(count & 0xFF);
+                if (bytes[0] == 0x53 && bytes[1] == 0x04 && bytes[2] == 0x1D && bytes[3] == 0xD3 && bytes[4] == 0xF3)
+                {
+                    int idx = Math.Max(1, Math.Min(255, (int)count));
+                    bytes[11] = 0x00;
+                    bytes[12] = (byte)idx;
+                }
+                else
+                {
+                    bytes[11] = (byte)((count >> 8) & 0xFF);
+                    bytes[12] = (byte)(count & 0xFF);
+                }
                 WriteCommandHexBytes(bytes);
             }
         }
