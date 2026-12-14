@@ -789,7 +789,7 @@ namespace OpenBirdsOperation
             // 
             this.receivedPacketsLabel.Anchor = ((System.Windows.Forms.AnchorStyles)((System.Windows.Forms.AnchorStyles.Bottom | System.Windows.Forms.AnchorStyles.Left)));
             this.receivedPacketsLabel.AutoSize = true;
-            this.receivedPacketsLabel.Font = new System.Drawing.Font("MS UI Gothic", 11.5F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(128)));
+            this.receivedPacketsLabel.Font = new System.Drawing.Font("MS UI Gothic", 12F, System.Drawing.FontStyle.Bold, System.Drawing.GraphicsUnit.Point, ((byte)(128)));
             this.receivedPacketsLabel.Location = new System.Drawing.Point(11, 504);
             this.receivedPacketsLabel.Margin = new System.Windows.Forms.Padding(2, 0, 2, 0);
             this.receivedPacketsLabel.Name = "receivedPacketsLabel";

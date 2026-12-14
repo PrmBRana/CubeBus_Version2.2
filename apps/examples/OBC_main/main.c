@@ -2941,6 +2941,117 @@ static int ensure_named_partition_mounted(const char *dev, const char *mnt)
   return 0;
 }
 
+static void obc_log_partition_sizes(bool write_file)
+{
+  const size_t count = sizeof(g_flash_parts) / sizeof(g_flash_parts[0]);
+  uint32_t used_arr[16];
+  uint32_t total_flash = 0U;
+  uint32_t total_used  = 0U;
+
+  storage_rb_flush();
+  mkdir("/mnt", 0777);
+
+  printf("\n[OBC_MAIN] ================= FM-1 EXTERNAL FLASH PARTITIONS =================\n");
+  printf("  Idx | Name        | Base Addr  | Total Size         | Used Data   | Free        | Used%%\n");
+  printf("  ----+-------------+------------+--------------------+-------------+-------------+------\n");
+
+  for (size_t i = 0U; i < count && i < 16U; i++)
+    {
+      const struct flash_part_desc_s *p = &g_flash_parts[i];
+      uint32_t used = 0U;
+      bool need_umount = false;
+
+      mkdir(p->mnt_path, 0777);
+      int mret = mount(p->dev_path, p->mnt_path, "littlefs", 0, "autoformat");
+      if (mret == 0)
+        {
+          /* Unmount non-HK partitions after stat to preserve CPU1 SRAM heap */
+          if (p->base_addr != FLASH_PART_HK1_ADDR &&
+              p->base_addr != FLASH_PART_HK2_ADDR)
+            {
+              need_umount = true;
+            }
+        }
+
+      if (mret == 0 || errno == EBUSY || errno == EEXIST || errno == ENOTDIR)
+        {
+          struct stat st;
+          if (stat(p->file_path, &st) == 0 && st.st_size > 0)
+            {
+              used = (uint32_t)st.st_size;
+            }
+          if (need_umount)
+            {
+              umount(p->mnt_path);
+            }
+        }
+
+      used_arr[i] = used;
+      total_flash += p->size_bytes;
+      total_used  += used;
+
+      uint32_t free_b = (used <= p->size_bytes) ? (p->size_bytes - used) : 0U;
+      uint32_t mb     = p->size_bytes / (1024U * 1024U);
+      uint32_t pct10  = (p->size_bytes > 0U)
+                        ? (uint32_t)(((uint64_t)used * 1000ULL) / p->size_bytes)
+                        : 0U;
+
+      printf("   %02u | %-11s | 0x%08lX | %2lu MB (%8lu B) | %9lu B | %9lu B | %3lu.%lu%%\n",
+             (unsigned)i, p->name, (unsigned long)p->base_addr,
+             (unsigned long)mb, (unsigned long)p->size_bytes,
+             (unsigned long)used, (unsigned long)free_b,
+             (unsigned long)(pct10 / 10U), (unsigned long)(pct10 % 10U));
+    }
+
+  uint32_t total_free = (total_used <= total_flash) ? (total_flash - total_used) : 0U;
+  printf("  ----+-------------+------------+--------------------+-------------+-------------+------\n");
+  printf("  TOTAL FM-1: %lu MB (%lu B) | Used: %lu B | Free: %lu B\n",
+         (unsigned long)(total_flash / (1024U * 1024U)),
+         (unsigned long)total_flash, (unsigned long)total_used, (unsigned long)total_free);
+  printf("===========================================================================\n\n");
+
+  if (write_file)
+    {
+      const struct flash_part_desc_s *fpart = &g_flash_parts[count - 1U];
+      mkdir(fpart->mnt_path, 0777);
+      int mret = mount(fpart->dev_path, fpart->mnt_path, "littlefs", 0, "autoformat");
+      if (mret == 0 || errno == EBUSY || errno == EEXIST || errno == ENOTDIR)
+        {
+          int fd = open(fpart->file_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+          if (fd >= 0)
+            {
+              uint8_t buf[16U + 16U * 24U];
+              size_t pos = 0U;
+              memset(buf, 0, sizeof(buf));
+              buf[0] = 'P'; buf[1] = 'S'; buf[2] = 'I'; buf[3] = 'Z';
+              buf[4] = 1U;
+              buf[5] = 1U; /* FM-1 */
+              buf[6] = (uint8_t)count;
+              buf[7] = 0U;
+              memcpy(&buf[8],  &total_flash, 4U);
+              memcpy(&buf[12], &total_used,  4U);
+              pos = 16U;
+              for (size_t i = 0U; i < count && i < 16U; i++)
+                {
+                  snprintf((char *)&buf[pos], 12U, "%s", g_flash_parts[i].name);
+                  memcpy(&buf[pos + 12U], &g_flash_parts[i].base_addr,  4U);
+                  memcpy(&buf[pos + 16U], &g_flash_parts[i].size_bytes, 4U);
+                  memcpy(&buf[pos + 20U], &used_arr[i],                 4U);
+                  pos += 24U;
+                }
+              (void)write(fd, buf, pos);
+              close(fd);
+            }
+          if (mret == 0)
+            {
+              umount(fpart->mnt_path);
+            }
+        }
+    }
+
+  ensure_hk_partition_mounted();
+}
+
 /****************************************************************************
  * Satellite Lifetime & Status Flags (Internal WL55 Flash + Micron imp_flags)
  * and 24-Hour Global Reset (PA11)
@@ -4045,6 +4156,11 @@ static bool stream_raw_partition_from_flash(const struct flash_part_desc_s *part
   /* Flush unified storage queue and unmount any active partition first */
   storage_rb_flush();
 
+  if (part->base_addr == FLASH_PART_FSIZE_ADDR)
+    {
+      obc_log_partition_sizes(true);
+    }
+
   if (ensure_named_partition_mounted(part->dev_path, part->mnt_path) < 0)
     {
       printf("[OBC_MAIN] [FLASH PART %s] Failed to mount %s (errno=%d)\n",
@@ -5001,8 +5117,42 @@ static bool flash_data_has_space(void)
   return (next != (r->read_index % FLASH_DATA_DEPTH));
 }
 
+static uint32_t resolve_fm2_partition_base(uint8_t dcode, uint8_t subcode)
+{
+  if (dcode == 0xD3U)
+    {
+      switch (subcode)
+        {
+          case 0xF0U: return FLASH_PART_SEEK_ADDR;
+          case 0xF1U: return FLASH_PART_FLAGS_ADDR;
+          case 0xF3U: return FLASH_PART_HK1_ADDR;
+          case 0xF4U: return FLASH_PART_RSV_ADDR;
+          case 0xFAU: return FLASH_PART_HK2_ADDR;
+          default:    return 0U;
+        }
+    }
+  if (dcode == 0xD4U)
+    {
+      switch (subcode)
+        {
+          case 0xF1U: return FLASH_PART_CAM_LOG_ADDR;
+          case 0xF5U: return FLASH_PART_CAM_RGB_ADDR;
+          case 0xF6U: return FLASH_PART_CAM_NIR_ADDR;
+          case 0xF7U: return FLASH_PART_EPDM_ADDR;
+          case 0xF8U: return FLASH_PART_ADCS_ADDR;
+          case 0xFCU: return FLASH_PART_ADCS_MTQ_ADDR;
+          default:    return 0U;
+        }
+    }
+  return 0U;
+}
+
 static bool download_fm2_from_msn_bus(const uint8_t *cmd13, uint32_t cmd_addr)
 {
+  if (cmd_addr == 0U && cmd13 != NULL)
+    {
+      cmd_addr = resolve_fm2_partition_base(cmd13[3], cmd13[4]);
+    }
   int ufd = -1;
   if (!msn_lpuart1_handshake_open(&ufd))
     {
@@ -6773,6 +6923,7 @@ int obc_main_main(int argc, char *argv[])
   /* Load/reconcile satellite lifetime days & status flags from BOTH
    * Internal WL55 Flash (Page 99) and External Micron Flash (/mnt/imp_flags) */
   sat_lifetime_flags_init();
+  obc_log_partition_sizes(true);
   /* Camera & mission partitions are mounted on demand to preserve CPU1 SRAM heap */
 
   printf("[OBC_MAIN] Telemetry & camera ring buffers + HK flash partitions (/mnt/hk1, /mnt/hk2) initialized\n");

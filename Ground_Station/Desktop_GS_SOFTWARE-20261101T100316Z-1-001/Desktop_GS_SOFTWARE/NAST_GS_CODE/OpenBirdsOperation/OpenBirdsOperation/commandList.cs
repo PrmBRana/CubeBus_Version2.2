@@ -341,12 +341,11 @@ namespace OpenBirdsOperation
             Tuple.Create("5301FFEDCF0000000000000000", "KILL SWITCH DISABLE", "OBC"),
             Tuple.Create("5301DEEFAA0000000000000000", "Antenna Deployment (3x/24h -> 3x8s Burn PA8+PA15)", "OBC"),
             Tuple.Create("5301DEEFAB0000000000000000", "Reset Antenna Deployment Flag (Both Flashes -> 0)", "OBC"),
-            Tuple.Create("5301DEEFAC0000000000000000", "Internal and External Flash Set Antenna Deployment (Flag -> 1)", "OBC"),
+            Tuple.Create("5301DEEFAC0000000000000000", "Set Antenna Deployment Flag (Internal & External Flash -> 1)", "OBC"),
             Tuple.Create("5301DFFE520000000000000000", "Satellite Reset (OBC + M0+)", "OBC"),
             Tuple.Create("5301FFBECC0000000000000000", "Clear FM-1 (HK_1 & HK_2)", "OBC"),
             Tuple.Create("5301FFBEDD0000000000000000", "Clear FM-1 (CAM RGB & CAM NIR)", "OBC"),
             Tuple.Create("53011ED2FC0000000000000000", "ERASE External Flash FM-1 (All Partitions)", "OBC"),
-            Tuple.Create("5301FFBEAA0000000000000000", "Erase ALL Flash 1 (OBC FM-1 - Legacy)", "OBC"),
             Tuple.Create("53011ED1F30000000000000000", "ERASE FM1 (OBC): HK-1", "OBC"),
             Tuple.Create("53011ED1FA0000000000000000", "ERASE FM1 (OBC): HK-2", "OBC"),
             Tuple.Create("53011ED1F10000000000000000", "ERASE FM1 (OBC): FLAG", "OBC"),
@@ -393,8 +392,7 @@ namespace OpenBirdsOperation
             Tuple.Create("53011ED4F70000000000000000", "ERASE FM-2 (ADCS SPI3): EPDM", "FM-2"),
             Tuple.Create("53011ED4F80000000000000000", "ERASE FM-2 (ADCS SPI3): ADCS", "FM-2"),
             Tuple.Create("53011ED4FB0000000000000000", "ERASE FM-2 (ADCS SPI3): DP-M", "FM-2"),
-            Tuple.Create("53011ED4FC0000000000000000", "ERASE External Flash FM-2 (All Partitions)", "FM-2"),
-            Tuple.Create("5301FFBEBB0000000000000000", "Erase ALL Flash 2 (Mission Bus FM-2 - Legacy)", "FM-2")
+            Tuple.Create("53011ED4FC0000000000000000", "ERASE External Flash FM-2 (All Partitions)", "FM-2")
         };
 
         public static List<Tuple<string, string, string>> GetAllCommands()
@@ -441,7 +439,7 @@ namespace OpenBirdsOperation
             AddCommandRow(dataGridView1, "5305CC5EBD0000000000000000", "Run EPDM Mission (Instant)", "EPDM");
             AddCommandRow(dataGridView1, "5301DEEFAA0000000000000000", "Antenna Deployment (Stop All 30m -> 10s Burn PA8+PA15 & Flag=1)", "OBC");
             AddCommandRow(dataGridView1, "5301DEEFAB0000000000000000", "Reset Antenna Deployment Flag (Both Flashes -> 0)", "OBC");
-            AddCommandRow(dataGridView1, "5301DEEFAC0000000000000000", "Internal and External Flash Set Antenna Deployment (Flag -> 1)", "OBC");
+            AddCommandRow(dataGridView1, "5301DEEFAC0000000000000000", "Set Antenna Deployment Flag (Internal & External Flash -> 1)", "OBC");
             AddCommandRow(dataGridView1, "5301DFFE520000000000000000", "Satellite Reset (OBC + M0+)", "OBC");
             AddCommandRow(dataGridView1, "5303A053CF0000000000000001", "ADCS ON: Run ADCS Mission (Opcode A0 53 CF)", "ADCS");
             AddCommandRow(dataGridView1, "5305ECCFCF0000000000000001", "EPDM ON: Run EPDM Mission (Opcode EC CF CF)", "EPDM");

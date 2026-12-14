@@ -182,7 +182,7 @@ static void Sat_Classify_Telecommand(const uint8_t *p, uint16_t plen, SatTcClass
                       (data_id == 0x0001 || data_id == 0x0002 || data_id == 0x00F2 || data_id == 0x00F3) ||
                       (mcu_id == CMD_TYPE_HK && op0 == 0x1D && (op2 == 0xF2 || op2 == 0xF3 || op1 == 0xD1) && !c->ping);
     c->adcs         = (mcu_id == 0x03 || mcu_id == 0x06 || (op0 == 0xA0 && op1 == 0x53 && op2 == 0xCF));
-    c->epdm         = (mcu_id == 0x05 || (op0 == 0xEC && op1 == 0xCF && op2 == 0xCF));
+    c->epdm         = (mcu_id == 0x05 || mcu_id == 0x07 || mcu_id == 0x08 || (op0 == 0xEC && op1 == 0xCF && op2 == 0xCF));
     c->kill_sw      = (mcu_id == CMD_TYPE_HK && op0 == 0xFF && (op1 == 0xDE || op1 == 0xED) && op2 == 0xCF);
     if (mcu_id == CMD_TYPE_HK && op0 == 0xDFU && op1 == 0xFEU && op2 == 0x52U) c->ant_cmd = 4;
     if (mcu_id == CMD_TYPE_HK && op0 == 0xDE && op1 == 0xEF) {
@@ -1351,7 +1351,7 @@ int main(void) {
                             m4_ack_already_handled = true;
                         } else if (is_adcs_cmd || is_epdm_cmd) {
                             uint8_t mid = is_adcs_cmd ? SAT_MISSION_ADCS : SAT_MISSION_EPDM;
-                            const char *cname = is_adcs_cmd ? "ADCS RUN" : "EPDM RUN (3.3V ONLY, 1 MIN)";
+                            const char *cname = is_adcs_cmd ? "ADCS RUN" : "EPDM RUN (3.3V ONLY)";
                             uart1_printf("\r\n>>> [M0+ DOWNLINK] %s -> FORWARDING TO M4 <<<\r\n", cname);
                             Satellite_Send_Ack_Accepted(mid);
                             Satellite_GMSK_Release();

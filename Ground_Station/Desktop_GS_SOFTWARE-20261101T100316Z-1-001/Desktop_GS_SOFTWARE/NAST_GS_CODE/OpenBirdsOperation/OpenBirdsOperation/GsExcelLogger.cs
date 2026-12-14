@@ -282,6 +282,7 @@ namespace OpenBirdsOperation
         // Active flash partition & source ("FM-1" vs "FM-2")
         private ulong _activeCameraPartitionBase = 0x04800000UL;
         private string _activeFlashSource = "FM-1";
+        private string _activeDownloadMission = "";
 
         public void SetPlutoDirectMode(bool enabled)
         {
@@ -291,11 +292,12 @@ namespace OpenBirdsOperation
             }
         }
 
-        public void NotifyDownloadCommand(uint startAddr, ushort pktCount, bool isFm2 = false)
+        public void NotifyDownloadCommand(uint startAddr, ushort pktCount, bool isFm2 = false, string missionHint = "")
         {
             lock (_sync)
             {
                 _activeFlashSource = isFm2 ? "FM-2" : "FM-1";
+                _activeDownloadMission = missionHint ?? "";
                 if (startAddr >= 0x04800000u && startAddr < 0x05600000u)
                 {
                     _activeCameraPartitionBase = 0x04800000UL;
@@ -572,7 +574,7 @@ namespace OpenBirdsOperation
                 }
                 else
                 {
-                    string mission = DetermineFlashMission(offset, chunkData);
+                    string mission = DetermineFlashMission(offset, chunkData, _activeDownloadMission);
                     rec.Category = mission;
                     rec.StreamName = mission;
                     int lost = RecordFlashChunkLocked(mission, pktNum1, total, offset, dataLen, status, chunkData, rec.TimestampUtc, rec.RssiDbm, flashSrc, callSign, rec.FullAx25Hex);
@@ -1438,6 +1440,15 @@ namespace OpenBirdsOperation
                         RecordHkPacketLocked(hk, now, rssi, fSrc, callSign, fullAx25Hex);
                     }
                 }
+            }
+            else if (mission == "CAM_RGB" || mission == "CAM_NIR")
+            {
+                _otherFlashPackets.Add(rec);
+                ulong camBase = (mission == "CAM_NIR") ? 0x05600000UL : 0x04800000UL;
+                ulong camFlashAddr = (flashAddr >= camBase && flashAddr < camBase + 0x00E00000UL)
+                    ? flashAddr
+                    : ResolveCameraFlashAddress((uint)((pktNum > 0 ? pktNum - 1 : 0) * 128), camBase);
+                RecordCameraChunkLocked(pktNum, total, (uint)(camFlashAddr - camBase), camFlashAddr, dataLen, status, data, now, rssi, fSrc, callSign, fullAx25Hex);
             }
             else
             {
@@ -3048,6 +3059,33 @@ namespace OpenBirdsOperation
                 if (string.IsNullOrEmpty(markers)) markers = "CONT ";
                 return $"CAM_LOG [{markers.Trim()}] len={data.Length}B HEX: {BytesToSpacedHex(data, 0, data.Length)}";
             }
+
+            // 5. Partition Size Table (0x07E00000..0x08000000, PSIZ header)
+            if (data.Length >= 16 &&
+                data[0] == (byte)'P' && data[1] == (byte)'S' && data[2] == (byte)'I' && data[3] == (byte)'Z')
+            {
+                byte flashId = data[5];
+                byte pCount = data[6];
+                uint totalFlash = (uint)(data[8] | (data[9] << 8) | (data[10] << 16) | (data[11] << 24));
+                uint totalUsed  = (uint)(data[12] | (data[13] << 8) | (data[14] << 16) | (data[15] << 24));
+                var parts = new List<string>();
+                for (int i = 0; i < pCount; i++)
+                {
+                    int off = 16 + i * 24;
+                    if (off + 24 > data.Length) break;
+                    int nLen = 0;
+                    while (nLen < 12 && data[off + nLen] != 0) nLen++;
+                    string pName = Encoding.ASCII.GetString(data, off, nLen);
+                    uint pBase = (uint)(data[off + 12] | (data[off + 13] << 8) | (data[off + 14] << 16) | (data[off + 15] << 24));
+                    uint pTot  = (uint)(data[off + 16] | (data[off + 17] << 8) | (data[off + 18] << 16) | (data[off + 19] << 24));
+                    uint pUsed = (uint)(data[off + 20] | (data[off + 21] << 8) | (data[off + 22] << 16) | (data[off + 23] << 24));
+                    uint pFree = (pUsed <= pTot) ? (pTot - pUsed) : 0U;
+                    double pMb = pTot / (1024.0 * 1024.0);
+                    double pct = (pTot > 0U) ? (pUsed * 100.0 / pTot) : 0.0;
+                    parts.Add($"{pName}@0x{pBase:X8}: {pUsed}B/{pMb:F0}MB (free {pFree}B, {pct:F1}%)");
+                }
+                return $"PART_SIZE FM-{flashId} ({totalUsed}B / {totalFlash / (1024U * 1024U)}MB): " + string.Join(" | ", parts);
+            }
             return null;
         }
 
@@ -3293,7 +3331,7 @@ namespace OpenBirdsOperation
                    (b0 == 0xF0 && b1 == 0xFD) || (b0 == 0xFD && b1 == 0xF0);
         }
 
-        private static string DetermineFlashMission(ulong addr, byte[] data)
+        private static string DetermineFlashMission(ulong addr, byte[] data, string missionHint = "")
         {
             if (addr >= 0x06800000UL && addr < 0x06A00000UL) return "SEEK_PTR";
             if (addr >= 0x06A00000UL && addr < 0x07200000UL) return "EPDM";
@@ -3306,6 +3344,10 @@ namespace OpenBirdsOperation
             if (addr >= 0x05600000UL && addr < 0x06400000UL) return "CAM_NIR";
             if (addr >= 0x06400000UL && addr < 0x06800000UL) return "CAM_LOG";
             if (addr >= 0x02000000UL && addr < 0x04000000UL) return "HK_2";
+            if (addr < 0x02000000UL && !string.IsNullOrEmpty(missionHint) && missionHint != "HK_1")
+            {
+                return missionHint;
+            }
             if (addr > 0 && addr < 0x02000000UL) return "HK_1";
 
             // Magic-byte fallback when flash address is 0

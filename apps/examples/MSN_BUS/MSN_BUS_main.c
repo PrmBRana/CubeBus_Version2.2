@@ -335,6 +335,104 @@ static void msn_unmount_all_parts(void)
     }
 }
 
+static void msn_log_partition_sizes(bool write_file)
+{
+  const size_t count = sizeof(g_msn_flash_parts) / sizeof(g_msn_flash_parts[0]);
+  uint32_t used_arr[16];
+  uint32_t total_flash = 0u;
+  uint32_t total_used  = 0u;
+
+  msn_backup_close();
+  mkdir("/mnt", 0777);
+
+  Debug_Printf("\r\n[MSN_BUS] ================= FM-2 EXTERNAL FLASH PARTITIONS =================\r\n");
+  Debug_Printf("  Idx | Name        | Base Addr  | Total Size         | Used Data   | Free        | Used%%\r\n");
+  Debug_Printf("  ----+-------------+------------+--------------------+-------------+-------------+------\r\n");
+
+  for (size_t i = 0u; i < count && i < 16u; i++)
+    {
+      const struct msn_flash_part_s *p = &g_msn_flash_parts[i];
+      uint32_t used = 0u;
+
+      mkdir(p->mnt_path, 0777);
+      int mret = mount(p->dev_path, p->mnt_path, "littlefs", 0, "autoformat");
+      if (mret == 0 || errno == EBUSY || errno == EEXIST || errno == ENOTDIR)
+        {
+          struct stat st;
+          if (stat(p->file_path, &st) == 0 && st.st_size > 0)
+            {
+              used = (uint32_t)st.st_size;
+            }
+          if (mret == 0)
+            {
+              umount(p->mnt_path);
+            }
+        }
+
+      used_arr[i] = used;
+      total_flash += p->size_bytes;
+      total_used  += used;
+
+      uint32_t free_b = (used <= p->size_bytes) ? (p->size_bytes - used) : 0u;
+      uint32_t mb     = p->size_bytes / (1024u * 1024u);
+      uint32_t pct10  = (p->size_bytes > 0u)
+                        ? (uint32_t)(((uint64_t)used * 1000ULL) / p->size_bytes)
+                        : 0u;
+
+      Debug_Printf("   %02u | %-11s | 0x%08lX | %2lu MB (%8lu B) | %9lu B | %9lu B | %3lu.%lu%%\r\n",
+                   (unsigned)i, p->name, (unsigned long)p->base_addr,
+                   (unsigned long)mb, (unsigned long)p->size_bytes,
+                   (unsigned long)used, (unsigned long)free_b,
+                   (unsigned long)(pct10 / 10u), (unsigned long)(pct10 % 10u));
+    }
+
+  uint32_t total_free = (total_used <= total_flash) ? (total_flash - total_used) : 0u;
+  Debug_Printf("  ----+-------------+------------+--------------------+-------------+-------------+------\r\n");
+  Debug_Printf("  TOTAL FM-2: %lu MB (%lu B) | Used: %lu B | Free: %lu B\r\n",
+               (unsigned long)(total_flash / (1024u * 1024u)),
+               (unsigned long)total_flash, (unsigned long)total_used, (unsigned long)total_free);
+  Debug_Printf("===========================================================================\r\n\r\n");
+
+  if (write_file)
+    {
+      const struct msn_flash_part_s *fpart = &g_msn_flash_parts[count - 1u];
+      mkdir(fpart->mnt_path, 0777);
+      int mret = mount(fpart->dev_path, fpart->mnt_path, "littlefs", 0, "autoformat");
+      if (mret == 0 || errno == EBUSY || errno == EEXIST || errno == ENOTDIR)
+        {
+          int fd = open(fpart->file_path, O_WRONLY | O_CREAT | O_TRUNC, 0666);
+          if (fd >= 0)
+            {
+              uint8_t buf[16u + 16u * 24u];
+              size_t pos = 0u;
+              memset(buf, 0, sizeof(buf));
+              buf[0] = 'P'; buf[1] = 'S'; buf[2] = 'I'; buf[3] = 'Z';
+              buf[4] = 1u;
+              buf[5] = 2u; /* FM-2 */
+              buf[6] = (uint8_t)count;
+              buf[7] = 0u;
+              memcpy(&buf[8],  &total_flash, 4u);
+              memcpy(&buf[12], &total_used,  4u);
+              pos = 16u;
+              for (size_t i = 0u; i < count && i < 16u; i++)
+                {
+                  snprintf((char *)&buf[pos], 12u, "%s", g_msn_flash_parts[i].name);
+                  memcpy(&buf[pos + 12u], &g_msn_flash_parts[i].base_addr,  4u);
+                  memcpy(&buf[pos + 16u], &g_msn_flash_parts[i].size_bytes, 4u);
+                  memcpy(&buf[pos + 20u], &used_arr[i],                     4u);
+                  pos += 24u;
+                }
+              (void)write(fd, buf, pos);
+              close(fd);
+            }
+          if (mret == 0)
+            {
+              umount(fpart->mnt_path);
+            }
+        }
+    }
+}
+
 static const uint8_t k_msn_eoi5[10] =
 {
   0xFFu, 0xD9u, 0xFFu, 0xD9u, 0xFFu, 0xD9u, 0xFFu, 0xD9u, 0xFFu, 0xD9u
@@ -598,6 +696,10 @@ static void msn_handle_fm2_download(const uint8_t *cmd13)
     }
 
   msn_backup_close();
+  if (part->base_addr == 0x07E00000u)
+    {
+      msn_log_partition_sizes(true);
+    }
   mkdir("/mnt", 0777);
   mkdir(part->mnt_path, 0777);
   int mret = mount(part->dev_path, part->mnt_path, "littlefs", 0, "autoformat");
@@ -2449,6 +2551,7 @@ int main(int argc, FAR char *argv[])
                path_uart8, g_fd_uart8,
                path_uart4, g_fd_uart4);
   Debug_Printf("[UART] USART2 Debug interface initialized\r\n");
+  msn_log_partition_sizes(true);
 
   if (g_fd_uart7 < 0)
     {

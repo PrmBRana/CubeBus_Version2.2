@@ -121,6 +121,10 @@ namespace OpenBirdsOperation
         private DateTime lastNackSoundUtc = DateTime.MinValue;
         private int ackReceivedCount = 0;
         private int nackReceivedCount = 0;
+        private int curDownloadRxPkts = 0;
+        private int curDownloadTotalPkts = 0;
+        private int curDownloadLostPkts = 0;
+        private Label lblCurrentPktStats;
         private DateTime lastAckCountUtc = DateTime.MinValue;
         private DateTime lastNackCountUtc = DateTime.MinValue;
         private readonly ConcurrentQueue<string> cwSoundQueue = new ConcurrentQueue<string>();
@@ -1141,7 +1145,21 @@ namespace OpenBirdsOperation
                                 activeCamStartAddr = 0x04800000UL + (txStartAddr < 0x01000000u ? txStartAddr : 0u);
                             }
                             bool isFm2 = (txToks[3] == "D3" || txToks[3] == "D4");
-                            sessionExcelLogger.NotifyDownloadCommand(txStartAddr, txPkts, isFm2);
+                            string missionHint = "";
+                            if (txToks[2] == "1D")
+                            {
+                                if (txToks[4] == "F8" || txToks[4] == "FC") missionHint = "ADCS";
+                                else if (txToks[4] == "F7") missionHint = "EPDM";
+                                else if (txToks[4] == "F5") missionHint = "CAM_RGB";
+                                else if (txToks[4] == "F6") missionHint = "CAM_NIR";
+                                else if (txToks[4] == "F1" && (txToks[3] == "D2" || txToks[3] == "D4")) missionHint = "CAM_LOG";
+                                else if (txToks[4] == "F2" || txToks[4] == "F3") missionHint = "HK_1";
+                                else if (txToks[4] == "FA") missionHint = "HK_2";
+                                else if (txToks[4] == "F4") missionHint = "RSV_TABLE";
+                                else if (txToks[4] == "F0") missionHint = "SEEK_PTR";
+                                else if (txToks[4] == "F1") missionHint = "IMP_FLAGS";
+                            }
+                            sessionExcelLogger.NotifyDownloadCommand(txStartAddr, txPkts, isFm2, missionHint);
                         }
                     }
                     catch { }
@@ -2238,6 +2256,10 @@ namespace OpenBirdsOperation
                 {
                     receivedPacketsLabel.Text = $"AX.25: 0 | ACK: 0 | NACK: 0 | CW: 0 | Lines: {receivedPacketNumber}";
                 }
+                if (lblCurrentPktStats != null)
+                {
+                    lblCurrentPktStats.Text = $"Cur RX: {curDownloadRxPkts}/{curDownloadTotalPkts} | Cur Lost: {curDownloadLostPkts}";
+                }
                 if (SaveReceiveDataButton != null && (totalAx > 0 || cwCnt > 0 || receivedPacketNumber > 0))
                 {
                     SaveReceiveDataButton.Enabled = true;
@@ -2357,6 +2379,9 @@ namespace OpenBirdsOperation
             receivedPacketNumber = 0;
             ackReceivedCount = 0;
             nackReceivedCount = 0;
+            curDownloadRxPkts = 0;
+            curDownloadTotalPkts = 0;
+            curDownloadLostPkts = 0;
             RxDataTextBox.Text = "";
             RefreshRxCounterLabel();
         }
@@ -2464,13 +2489,21 @@ namespace OpenBirdsOperation
                 }
                 if (btnApplyCmdParams != null && lblPktHexPreview != null && TransmitButton != null && cmbAddrPreset != null)
                 {
-                    int maxRight = TransmitButton.Left - 10;
-                    int applyX = lblPktHexPreview.Right + 8;
-                    if (applyX + btnApplyCmdParams.Width > maxRight)
-                    {
-                        applyX = maxRight - btnApplyCmdParams.Width;
-                    }
-                    btnApplyCmdParams.Location = new Point(applyX, cmbAddrPreset.Top - 1);
+                    int rowTop = cmbAddrPreset.Top;
+                    int x = 8;
+                    cmbAddrPreset.Location = new Point(x, rowTop);
+                    cmbAddrPreset.Width = 122;
+                    x = cmbAddrPreset.Right + 6;
+                    if (lblSkipPkts != null) { lblSkipPkts.Location = new Point(x, rowTop + 4); x = lblSkipPkts.Right + 4; }
+                    if (numSkipPackets != null) { numSkipPackets.Location = new Point(x, rowTop); numSkipPackets.Width = 56; x = numSkipPackets.Right + 6; }
+                    if (lblStartAddr != null) { lblStartAddr.Location = new Point(x, rowTop + 4); x = lblStartAddr.Right + 4; }
+                    if (txtStartAddr != null) { txtStartAddr.Location = new Point(x, rowTop); txtStartAddr.Width = 80; x = txtStartAddr.Right + 6; }
+                    if (lblPktCount != null) { lblPktCount.Location = new Point(x, rowTop + 4); x = lblPktCount.Right + 4; }
+                    if (numPacketCount != null) { numPacketCount.Location = new Point(x, rowTop); numPacketCount.Width = 58; x = numPacketCount.Right + 6; }
+                    lblPktHexPreview.Location = new Point(x, rowTop + 4);
+                    x = lblPktHexPreview.Right + 8;
+                    btnApplyCmdParams.Width = 64;
+                    btnApplyCmdParams.Location = new Point(x, rowTop - 1);
                 }
                 Control pnlRsv = tabPage1.Controls["pnlRsvControls"];
                 if (Comments != null && pnlRsv != null && pnlRsv.Left > Comments.Left + 60)
@@ -3256,6 +3289,11 @@ namespace OpenBirdsOperation
             string missStr = missingShort.Count == 0 ? "none" : string.Join(", ", missingShort);
             string prog = $"[{mission}] Pkt #{pkt}/{total} | Rx: {dlReceivedPkts.Count}/{total} | Missing: {missStr}";
             bool done = (total > 0 && dlReceivedPkts.Count >= total);
+
+            curDownloadRxPkts = dlReceivedPkts.Count;
+            curDownloadTotalPkts = total;
+            curDownloadLostPkts = totalMissingSoFar;
+            RefreshRxCounterLabel();
 
             Console.WriteLine($"[GS DL] {prog} | Addr=0x{addr:X8}");
             UpdateMainCwBanner(
@@ -4532,6 +4570,22 @@ namespace OpenBirdsOperation
                 };
                 RadioMode.Controls.Add(rbDummyMode);
                 rbDummyMode.BringToFront();
+            }
+
+            if (tabPage1 != null && chkAutoSaveExcel != null && lblCurrentPktStats == null)
+            {
+                lblCurrentPktStats = new Label
+                {
+                    AutoSize = true,
+                    Name = "lblCurrentPktStats",
+                    Text = "Cur RX: 0/0 | Cur Lost: 0",
+                    Font = new Font("MS UI Gothic", 11.5F, FontStyle.Bold),
+                    Location = new Point(chkAutoSaveExcel.Right + 16, chkAutoSaveExcel.Top),
+                    Anchor = AnchorStyles.Bottom | AnchorStyles.Left,
+                    BackColor = Color.Transparent
+                };
+                tabPage1.Controls.Add(lblCurrentPktStats);
+                lblCurrentPktStats.BringToFront();
             }
 
             this.Controls.Add(lblUlFreqTitle);
