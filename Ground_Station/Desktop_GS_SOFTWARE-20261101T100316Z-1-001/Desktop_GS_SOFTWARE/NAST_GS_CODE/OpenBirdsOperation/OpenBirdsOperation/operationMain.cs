@@ -108,6 +108,8 @@ namespace OpenBirdsOperation
         private ComboBox cmbSoundProfile;
         private ComboBox cmbAckSound;
         private ComboBox cmbNackSound;
+        private ComboBox cmbQuickCommand;
+        private List<Tuple<string, string, string>> quickCommandEntries;
         private volatile bool cwSoundEnabled = true;
         private volatile int selectedSoundProfile = 0; // 0:Morse+Chime, 1:Soft Beep, 2:High Ping, 3:Radio Bell, 4:CW Only, 5:GMSK Only
         private volatile int selectedAckSound = 0;
@@ -2359,6 +2361,13 @@ namespace OpenBirdsOperation
 
             if (tabPage1 != null && btn_beacon_parser != null && btn_LOG != null)
             {
+                if (Command_HEX != null && cmbQuickCommand != null)
+                {
+                    int qcLeft = Command_HEX.Right + 10;
+                    int qcWidth = Math.Max(160, tabPage1.ClientSize.Width - qcLeft - 8);
+                    cmbQuickCommand.Location = new Point(qcLeft, Command_HEX.Top);
+                    cmbQuickCommand.Size = new Size(qcWidth, Command_HEX.Height);
+                }
                 if (btnApplyCmdParams != null && lblPktHexPreview != null && TransmitButton != null && cmbAddrPreset != null)
                 {
                     int applyX = Math.Min(lblPktHexPreview.Right + 10, TransmitButton.Left - btnApplyCmdParams.Width - 8);
@@ -4364,6 +4373,38 @@ namespace OpenBirdsOperation
                 cmbNackSound.BringToFront();
             }
 
+            if (tabPage1 != null && Command_HEX != null && cmbQuickCommand == null)
+            {
+                quickCommandEntries = commandList.GetAllCommands();
+                cmbQuickCommand = new ComboBox
+                {
+                    Name = "cmbQuickCommand",
+                    DropDownStyle = ComboBoxStyle.DropDownList,
+                    Font = new Font("Microsoft Sans Serif", 9.5F, FontStyle.Bold),
+                    Location = new Point(Command_HEX.Right + 10, Command_HEX.Top),
+                    Size = new Size(Math.Max(180, tabPage1.ClientSize.Width - Command_HEX.Right - 18), Command_HEX.Height),
+                    Anchor = AnchorStyles.Top | AnchorStyles.Left | AnchorStyles.Right,
+                    DropDownWidth = 460
+                };
+                cmbQuickCommand.Items.Add("-- Select Command (OBC / FM-1 / FM-2) --");
+                foreach (var entry in quickCommandEntries)
+                {
+                    cmbQuickCommand.Items.Add($"[{entry.Item3}] {entry.Item2} ({entry.Item1})");
+                }
+                cmbQuickCommand.SelectedIndex = 0;
+                cmbQuickCommand.SelectedIndexChanged += (s, e) =>
+                {
+                    if (syncingCmdFields || cmbQuickCommand.SelectedIndex <= 0) return;
+                    int idx = cmbQuickCommand.SelectedIndex - 1;
+                    if (idx < 0 || idx >= quickCommandEntries.Count) return;
+                    var entry = quickCommandEntries[idx];
+                    Command_HEX.Text = entry.Item1;
+                    if (Comments != null) Comments.Text = entry.Item2;
+                };
+                tabPage1.Controls.Add(cmbQuickCommand);
+                cmbQuickCommand.BringToFront();
+            }
+
             this.Controls.Add(lblUlFreqTitle);
             this.Controls.Add(txtUlFreqMHz);
             this.Controls.Add(lblDlFreqTitle);
@@ -4524,7 +4565,7 @@ namespace OpenBirdsOperation
             StyleActionButtons();
             foreach (Form f in Application.OpenForms)
             {
-                if (f != this && (f.GetType().Name.StartsWith("inputDialog", StringComparison.Ordinal) || f is sendDialogDigipeaterCMD))
+                if (f != this && (f.GetType().Name.StartsWith("inputDialog", StringComparison.Ordinal) || f is sendDialogDigipeaterCMD || f is commandList))
                 {
                     ApplyDecoderDialogTheme(f, dark);
                 }
@@ -4988,6 +5029,17 @@ namespace OpenBirdsOperation
                     c.BackColor = inputBg;
                     c.ForeColor = textFg;
                 }
+                else if (c is DataGridView)
+                {
+                    var dgv = (DataGridView)c;
+                    dgv.BackgroundColor = rtbBg;
+                    dgv.GridColor = dark ? Color.FromArgb(51, 65, 85) : Color.FromArgb(203, 213, 225);
+                    dgv.DefaultCellStyle.BackColor = inputBg;
+                    dgv.DefaultCellStyle.ForeColor = textFg;
+                    dgv.ColumnHeadersDefaultCellStyle.BackColor = dark ? Color.FromArgb(30, 41, 59) : Color.FromArgb(226, 232, 240);
+                    dgv.ColumnHeadersDefaultCellStyle.ForeColor = textFg;
+                    dgv.EnableHeadersVisualStyles = false;
+                }
                 else if (c is Button && c.BackColor == SystemColors.Control)
                 {
                     c.BackColor = btnBg;
@@ -5049,6 +5101,17 @@ namespace OpenBirdsOperation
                 {
                     c.BackColor = inputBg;
                     c.ForeColor = textFg;
+                }
+                else if (c is DataGridView)
+                {
+                    var dgv = (DataGridView)c;
+                    dgv.BackgroundColor = cardBg;
+                    dgv.GridColor = dark ? Color.FromArgb(51, 65, 85) : Color.FromArgb(203, 213, 225);
+                    dgv.DefaultCellStyle.BackColor = inputBg;
+                    dgv.DefaultCellStyle.ForeColor = textFg;
+                    dgv.ColumnHeadersDefaultCellStyle.BackColor = dark ? Color.FromArgb(30, 41, 59) : Color.FromArgb(226, 232, 240);
+                    dgv.ColumnHeadersDefaultCellStyle.ForeColor = textFg;
+                    dgv.EnableHeadersVisualStyles = false;
                 }
                 else if (c is RichTextBox)
                 {

@@ -1,5 +1,7 @@
 using System;
+using System.Collections.Generic;
 using System.Data;
+using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
@@ -19,6 +21,27 @@ namespace OpenBirdsOperation
             SetupCommandGrid(dataGridView2);
             SetupCommandGrid(dataGridView3);
             SetupCommandGrid(missingPacketDataGridView);
+            StyleActionButtons();
+            operationMain.ApplyDecoderDialogTheme(this, operationMain.IsDarkThemeActive);
+        }
+
+        private void StyleActionButtons()
+        {
+            Action<Button, Color> styleBtn = (b, bg) =>
+            {
+                if (b == null) return;
+                b.UseVisualStyleBackColor = false;
+                b.FlatStyle = FlatStyle.Flat;
+                b.FlatAppearance.BorderSize = 1;
+                b.FlatAppearance.BorderColor = Color.FromArgb(148, 163, 184);
+                b.BackColor = bg;
+                b.ForeColor = Color.White;
+                b.Font = new Font(b.Font.FontFamily, b.Font.Size, FontStyle.Bold);
+            };
+            styleBtn(button1, Color.FromArgb(30, 64, 175));   // Open
+            styleBtn(button2, Color.FromArgb(71, 85, 105));   // Clear Row
+            styleBtn(button4, Color.FromArgb(185, 28, 28));   // Clear All
+            styleBtn(button3, Color.FromArgb(21, 128, 61));   // Insert
         }
 
         private void SetupCommandGrid(DataGridView dgv)
@@ -293,87 +316,108 @@ namespace OpenBirdsOperation
             PopulateObcAndMissionBusPages();
         }
 
+        public static readonly Tuple<string, string, string>[] ObcCommands = new Tuple<string, string, string>[]
+        {
+            Tuple.Create("53011DD1F200F2000000000001", "Request Live HK Telemetry (HK_1 - 1 Pkt)", "OBC"),
+            Tuple.Create("53011DD1F20000000000000005", "Download HK_1 (ADC1 & ADC2 @ 0x00000000 - 5 Pkts)", "OBC"),
+            Tuple.Create("53011DD1F30000020000000005", "Download HK_2 (Mag & Gyro @ 0x02000000 - 5 Pkts)", "OBC"),
+            Tuple.Create("53011DD1F80000072000000005", "Download DP-M MSN (@ 0x07200000 - 5 Pkts)", "OBC"),
+            Tuple.Create("53011DD1F4000007A000000005", "Download RSV_Table (@ 0x07A00000 - 5 Pkts)", "OBC"),
+            Tuple.Create("53011DD1F8000007C000000005", "Download Important Flags (@ 0x07C00000 - 5 Pkts)", "OBC"),
+            Tuple.Create("53011DD1F8000007E000000005", "Download All Partition File Size (@ 0x07E00000 - 5 Pkts)", "OBC"),
+            Tuple.Create("53011DD1F80000068000000005", "Download Seek_Pointer (@ 0x06800000 - 5 Pkts)", "OBC"),
+            Tuple.Create("53011DD1F50000000000000001", "Ping Satellite Alive Check (PING -> ALIVE! PONG)", "OBC"),
+            Tuple.Create("5309CC5EBD0000000000000000", "Run Camera Mission VGA (0xCE -> ADCS -> CAM)", "Camera"),
+            Tuple.Create("530ACC5EBD0000000000000000", "Run Camera Mission QVGA (0xCA -> ADCS -> CAM)", "Camera"),
+            Tuple.Create("53041ED3F30000000000000000", "Delete Cam Stored Data in Camera Payload (0xCD)", "Camera"),
+            Tuple.Create("53041DD3F20000000000000000", "Fetch Camera Logs from Camera Payload (0xCB)", "Camera"),
+            Tuple.Create("53041DD3F30000000000000000", "Fetch Pair of Cam Images from Camera (CC <idx> 00)", "Camera"),
+            Tuple.Create("5303CC5EBD0000000000000000", "Run ADCS Mode 1 (Gyro+Mag only)", "ADCS"),
+            Tuple.Create("5306CC5EBD0000000000000000", "Run ADCS Mode 2 (Detumbling EKF B-dot + 2 MTQ)", "ADCS"),
+            Tuple.Create("5305CC5EBD0000000000000000", "Run EPDM-1min Mission", "EPDM"),
+            Tuple.Create("5307CC5EBD0000000000000000", "Run EPDM-3min Mission", "EPDM"),
+            Tuple.Create("5308CC5EBD0000000000000000", "Run EPDM-5min Mission", "EPDM"),
+            Tuple.Create("5301FFDECF0000000000000000", "KILL SWITCH ENABLE", "OBC"),
+            Tuple.Create("5301FFEDCF0000000000000000", "KILL SWITCH DISABLE", "OBC"),
+            Tuple.Create("5301DEEFAA0000000000000000", "Antenna Deployment (3x/24h -> 3x8s Burn PA8+PA15)", "OBC"),
+            Tuple.Create("5301DEEFAB0000000000000000", "Reset Antenna Deployment Flag (Both Flashes -> 0)", "OBC"),
+            Tuple.Create("5301DEEFAC0000000000000000", "Internal and External Flash Set Antenna Deployment (Flag -> 1)", "OBC"),
+            Tuple.Create("5301DFFE520000000000000000", "Satellite Reset (OBC + M0+)", "OBC"),
+            Tuple.Create("5301FFBECC0000000000000000", "Clear FM-1 (HK_1 & HK_2)", "OBC"),
+            Tuple.Create("5301FFBEDD0000000000000000", "Clear FM-1 (CAM RGB & CAM NIR)", "OBC"),
+            Tuple.Create("53011ED2FC0000000000000000", "ERASE External Flash FM-1 (All Partitions)", "OBC"),
+            Tuple.Create("5301FFBEAA0000000000000000", "Erase ALL Flash 1 (OBC FM-1 - Legacy)", "OBC"),
+            Tuple.Create("53011ED1F30000000000000000", "ERASE FM1 (OBC): HK-1", "OBC"),
+            Tuple.Create("53011ED1FA0000000000000000", "ERASE FM1 (OBC): HK-2", "OBC"),
+            Tuple.Create("53011ED1F10000000000000000", "ERASE FM1 (OBC): FLAG", "OBC"),
+            Tuple.Create("53011ED1F40000000000000000", "ERASE FM1 (OBC): RSV-TABLE", "OBC"),
+            Tuple.Create("53011ED1F00000000000000000", "ERASE FM1 (OBC): SEEK-POINTER", "OBC"),
+            Tuple.Create("53011ED2F50000000000000000", "ERASE FM1 (OBC): CAM-NIR", "OBC"),
+            Tuple.Create("53011ED2F60000000000000000", "ERASE FM1 (OBC): CAM-RGB", "OBC"),
+            Tuple.Create("53011ED2F70000000000000000", "ERASE FM1 (OBC): EPDM", "OBC"),
+            Tuple.Create("53011ED2F80000000000000000", "ERASE FM1 (OBC): ADCS", "OBC"),
+            Tuple.Create("53011ED2FB0000000000000000", "ERASE FM1 (OBC): DP-M", "OBC"),
+            Tuple.Create("53011CD3F30000000000000000", "COPY TO FM-2 (ADCS SPI3): HK-1", "OBC->FM2"),
+            Tuple.Create("53011CD3FA0000000000000000", "COPY TO FM-2 (ADCS SPI3): HK-2", "OBC->FM2"),
+            Tuple.Create("53011CD3F10000000000000000", "COPY TO FM-2 (ADCS SPI3): FLAG", "OBC->FM2"),
+            Tuple.Create("53011CD3F40000000000000000", "COPY TO FM-2 (ADCS SPI3): RSV-TABLE", "OBC->FM2"),
+            Tuple.Create("53011CD3F00000000000000000", "COPY TO FM-2 (ADCS SPI3): SEEK-POINTER", "OBC->FM2")
+        };
+
+        public static readonly Tuple<string, string, string>[] MissionBusCommands = new Tuple<string, string, string>[]
+        {
+            Tuple.Create("53011DD2F10000000000000000", "Download CAM Log (FM-1)", "Camera"),
+            Tuple.Create("53011DD4F10000000000000000", "Download CAM Log (FM-2)", "Camera"),
+            Tuple.Create("53011DD2F50000048000000045", "Download FM-1 CAM RGB (@ 0x04800000 - 69 Pkts)", "Camera"),
+            Tuple.Create("53011DD2F60000056000000045", "Download FM-1 CAM NIR (@ 0x05600000 - 69 Pkts)", "Camera"),
+            Tuple.Create("53011DD2F7000006A000000005", "Download FM-1 EPDM (@ 0x06A00000 - 5 Pkts)", "EPDM"),
+            Tuple.Create("53011DD2F80000000000000000", "Download ADCS Mode 1 (FM-1)", "ADCS"),
+            Tuple.Create("53011DD4F80000000000000000", "Download ADCS Mode 1 (FM-2)", "ADCS"),
+            Tuple.Create("53011DD2FC0000000000000000", "Download ADCS Detumb Mode 2 (FM-1)", "ADCS"),
+            Tuple.Create("53011DD4FC0000000000000000", "Download ADCS Detumb Mode 2 (FM-2)", "ADCS"),
+            Tuple.Create("53011DD3F30000000000000005", "DOWNLOAD FM-2 (ADCS SPI3): HK-1", "FM-2"),
+            Tuple.Create("53011DD3FA0000020000000005", "DOWNLOAD FM-2 (ADCS SPI3): HK-2", "FM-2"),
+            Tuple.Create("53011DD3F1000007C000000005", "DOWNLOAD FM-2 (ADCS SPI3): FLAG", "FM-2"),
+            Tuple.Create("53011DD3F4000007A000000005", "DOWNLOAD FM-2 (ADCS SPI3): RSV-TABLE", "FM-2"),
+            Tuple.Create("53011DD3F00000068000000005", "DOWNLOAD FM-2 (ADCS SPI3): SEEK-POINTER", "FM-2"),
+            Tuple.Create("53011DD4F50000048000000045", "DOWNLOAD FM-2 (ADCS SPI3): CAM-RGB", "FM-2"),
+            Tuple.Create("53011DD4F60000056000000045", "DOWNLOAD FM-2 (ADCS SPI3): CAM-NIR", "FM-2"),
+            Tuple.Create("53011DD4F7000006A000000005", "DOWNLOAD FM-2 (ADCS SPI3): EPDM", "FM-2"),
+            Tuple.Create("53011ED3F30000000000000000", "ERASE FM-2 (ADCS SPI3): HK-1", "FM-2"),
+            Tuple.Create("53011ED3FA0000000000000000", "ERASE FM-2 (ADCS SPI3): HK-2", "FM-2"),
+            Tuple.Create("53011ED3F10000000000000000", "ERASE FM-2 (ADCS SPI3): FLAG", "FM-2"),
+            Tuple.Create("53011ED3F40000000000000000", "ERASE FM-2 (ADCS SPI3): RSV-TABLE", "FM-2"),
+            Tuple.Create("53011ED3F00000000000000000", "ERASE FM-2 (ADCS SPI3): SEEK-POINTER", "FM-2"),
+            Tuple.Create("53011ED4F50000000000000000", "ERASE FM-2 (ADCS SPI3): CAM-NIR", "FM-2"),
+            Tuple.Create("53011ED4F60000000000000000", "ERASE FM-2 (ADCS SPI3): CAM-RGB", "FM-2"),
+            Tuple.Create("53011ED4F70000000000000000", "ERASE FM-2 (ADCS SPI3): EPDM", "FM-2"),
+            Tuple.Create("53011ED4F80000000000000000", "ERASE FM-2 (ADCS SPI3): ADCS", "FM-2"),
+            Tuple.Create("53011ED4FB0000000000000000", "ERASE FM-2 (ADCS SPI3): DP-M", "FM-2"),
+            Tuple.Create("53011ED4FC0000000000000000", "ERASE External Flash FM-2 (All Partitions)", "FM-2"),
+            Tuple.Create("5301FFBEBB0000000000000000", "Erase ALL Flash 2 (Mission Bus FM-2 - Legacy)", "FM-2")
+        };
+
+        public static List<Tuple<string, string, string>> GetAllCommands()
+        {
+            var all = new List<Tuple<string, string, string>>(ObcCommands.Length + MissionBusCommands.Length);
+            all.AddRange(ObcCommands);
+            all.AddRange(MissionBusCommands);
+            return all;
+        }
+
         private void PopulateObcAndMissionBusPages()
         {
             dataGridView1.Rows.Clear();
-            // --- Page 1: OBC Commands (FM-1) ---
-            AddCommandRow(dataGridView1, "53011DD1F200F2000000000001", "Request Live HK Telemetry (HK_1 - 1 Pkt)", "OBC");
-            AddCommandRow(dataGridView1, "53011DD1F20000000000000005", "Download HK_1 (ADC1 & ADC2 @ 0x00000000 - 5 Pkts)", "OBC");
-            AddCommandRow(dataGridView1, "53011DD1F30000020000000005", "Download HK_2 (Mag & Gyro @ 0x02000000 - 5 Pkts)", "OBC");
-            AddCommandRow(dataGridView1, "53011DD1F80000072000000005", "Download DP-M MSN (@ 0x07200000 - 5 Pkts)", "OBC");
-            AddCommandRow(dataGridView1, "53011DD1F4000007A000000005", "Download RSV_Table (@ 0x07A00000 - 5 Pkts)", "OBC");
-            AddCommandRow(dataGridView1, "53011DD1F8000007C000000005", "Download Important Flags (@ 0x07C00000 - 5 Pkts)", "OBC");
-            AddCommandRow(dataGridView1, "53011DD1F8000007E000000005", "Download All Partition File Size (@ 0x07E00000 - 5 Pkts)", "OBC");
-            AddCommandRow(dataGridView1, "53011DD1F80000068000000005", "Download Seek_Pointer (@ 0x06800000 - 5 Pkts)", "OBC");
-            AddCommandRow(dataGridView1, "53011DD1F50000000000000001", "Ping Satellite Alive Check (PING -> ALIVE! PONG)", "OBC");
-            AddCommandRow(dataGridView1, "5304CC5EBD0000000000000000", "Run Camera Mission (Instant)", "Camera");
-            AddCommandRow(dataGridView1, "5309CC5EBD0000000000000000", "Run Camera Mission VGA (0xCE -> ADCS -> CAM)", "Camera");
-            AddCommandRow(dataGridView1, "530ACC5EBD0000000000000000", "Run Camera Mission QVGA (0xCA -> ADCS -> CAM)", "Camera");
-            AddCommandRow(dataGridView1, "53041ED3F30000000000000000", "Delete Cam Stored Data in Camera Payload (0xCD)", "Camera");
-            AddCommandRow(dataGridView1, "53041DD3F20000000000000000", "Fetch Camera Logs from Camera Payload (0xCB)", "Camera");
-            AddCommandRow(dataGridView1, "53041DD3F30000000000000000", "Fetch Pair of Cam Images from Camera (CC <idx> 00)", "Camera");
-            AddCommandRow(dataGridView1, "5303CC5EBD0000000000000000", "Run ADCS Mode 1 (Gyro+Mag only)", "ADCS");
-            AddCommandRow(dataGridView1, "5306CC5EBD0000000000000000", "Run ADCS Mode 2 (Detumbling EKF B-dot + 2 MTQ)", "ADCS");
-            AddCommandRow(dataGridView1, "5305CC5EBD0000000000000000", "Run EPDM-1min Mission", "EPDM");
-            AddCommandRow(dataGridView1, "5307CC5EBD0000000000000000", "Run EPDM-3min Mission", "EPDM");
-            AddCommandRow(dataGridView1, "5308CC5EBD0000000000000000", "Run EPDM-5min Mission", "EPDM");
-            AddCommandRow(dataGridView1, "5301FFDECF0000000000000000", "KILL SWITCH ENABLE", "OBC");
-            AddCommandRow(dataGridView1, "5301FFEDCF0000000000000000", "KILL SWITCH DISABLE", "OBC");
-            AddCommandRow(dataGridView1, "5301DEEFAA0000000000000000", "Antenna Deployment (3x/24h -> 3x8s Burn PA8+PA15)", "OBC");
-            AddCommandRow(dataGridView1, "5301DEEFAB0000000000000000", "Reset Antenna Deployment Flag (Both Flashes -> 0)", "OBC");
-            AddCommandRow(dataGridView1, "5301DEEFAC0000000000000000", "Internal and External Flash Set Antenna Deployment (Flag -> 1)", "OBC");
-            AddCommandRow(dataGridView1, "5301DFFE520000000000000000", "Satellite Reset (OBC + M0+)", "OBC");
-            AddCommandRow(dataGridView1, "5301FFBECC0000000000000000", "Clear FM-1 (HK_1 & HK_2)", "OBC");
-            AddCommandRow(dataGridView1, "5301FFBEDD0000000000000000", "Clear FM-1 (CAM RGB & CAM NIR)", "OBC");
-            AddCommandRow(dataGridView1, "53011ED2FC0000000000000000", "ERASE External Flash FM-1 (All Partitions)", "OBC");
-            AddCommandRow(dataGridView1, "5301FFBEAA0000000000000000", "Erase ALL Flash 1 (OBC FM-1 - Legacy)", "OBC");
-            AddCommandRow(dataGridView1, "53011ED1F30000000000000000", "ERASE FM1 (OBC): HK-1", "OBC");
-            AddCommandRow(dataGridView1, "53011ED1FA0000000000000000", "ERASE FM1 (OBC): HK-2", "OBC");
-            AddCommandRow(dataGridView1, "53011ED1F10000000000000000", "ERASE FM1 (OBC): FLAG", "OBC");
-            AddCommandRow(dataGridView1, "53011ED1F40000000000000000", "ERASE FM1 (OBC): RSV-TABLE", "OBC");
-            AddCommandRow(dataGridView1, "53011ED1F00000000000000000", "ERASE FM1 (OBC): SEEK-POINTER", "OBC");
-            AddCommandRow(dataGridView1, "53011ED2F50000000000000000", "ERASE FM1 (OBC): CAM-NIR", "OBC");
-            AddCommandRow(dataGridView1, "53011ED2F60000000000000000", "ERASE FM1 (OBC): CAM-RGB", "OBC");
-            AddCommandRow(dataGridView1, "53011ED2F70000000000000000", "ERASE FM1 (OBC): EPDM", "OBC");
-            AddCommandRow(dataGridView1, "53011ED2F80000000000000000", "ERASE FM1 (OBC): ADCS", "OBC");
-            AddCommandRow(dataGridView1, "53011ED2FB0000000000000000", "ERASE FM1 (OBC): DP-M", "OBC");
-            AddCommandRow(dataGridView1, "53011CD3F30000000000000000", "COPY TO FM-2 (ADCS SPI3): HK-1", "OBC->FM2");
-            AddCommandRow(dataGridView1, "53011CD3FA0000000000000000", "COPY TO FM-2 (ADCS SPI3): HK-2", "OBC->FM2");
-            AddCommandRow(dataGridView1, "53011CD3F10000000000000000", "COPY TO FM-2 (ADCS SPI3): FLAG", "OBC->FM2");
-            AddCommandRow(dataGridView1, "53011CD3F40000000000000000", "COPY TO FM-2 (ADCS SPI3): RSV-TABLE", "OBC->FM2");
-            AddCommandRow(dataGridView1, "53011CD3F00000000000000000", "COPY TO FM-2 (ADCS SPI3): SEEK-POINTER", "OBC->FM2");
+            foreach (var c in ObcCommands)
+            {
+                AddCommandRow(dataGridView1, c.Item1, c.Item2, c.Item3);
+            }
 
             dataGridView2.Rows.Clear();
-            // --- Page 2: Mission Bus Commands (FM-2) ---
-            AddCommandRow(dataGridView2, "53011DD2F10000000000000000", "Download CAM Log (FM-1)", "Camera");
-            AddCommandRow(dataGridView2, "53011DD4F10000000000000000", "Download CAM Log (FM-2)", "Camera");
-            AddCommandRow(dataGridView2, "53011DD2F50000048000000045", "Download FM-1 CAM RGB (@ 0x04800000 - 69 Pkts)", "Camera");
-            AddCommandRow(dataGridView2, "53011DD2F60000056000000045", "Download FM-1 CAM NIR (@ 0x05600000 - 69 Pkts)", "Camera");
-            AddCommandRow(dataGridView2, "53011DD2F7000006A000000005", "Download FM-1 EPDM (@ 0x06A00000 - 5 Pkts)", "EPDM");
-            AddCommandRow(dataGridView2, "53011DD2F80000000000000000", "Download ADCS Mode 1 (FM-1)", "ADCS");
-            AddCommandRow(dataGridView2, "53011DD4F80000000000000000", "Download ADCS Mode 1 (FM-2)", "ADCS");
-            AddCommandRow(dataGridView2, "53011DD2FC0000000000000000", "Download ADCS Detumb Mode 2 (FM-1)", "ADCS");
-            AddCommandRow(dataGridView2, "53011DD4FC0000000000000000", "Download ADCS Detumb Mode 2 (FM-2)", "ADCS");
-            AddCommandRow(dataGridView2, "53011DD3F30000000000000005", "DOWNLOAD FM-2 (ADCS SPI3): HK-1", "FM-2");
-            AddCommandRow(dataGridView2, "53011DD3FA0000020000000005", "DOWNLOAD FM-2 (ADCS SPI3): HK-2", "FM-2");
-            AddCommandRow(dataGridView2, "53011DD3F1000007C000000005", "DOWNLOAD FM-2 (ADCS SPI3): FLAG", "FM-2");
-            AddCommandRow(dataGridView2, "53011DD3F4000007A000000005", "DOWNLOAD FM-2 (ADCS SPI3): RSV-TABLE", "FM-2");
-            AddCommandRow(dataGridView2, "53011DD3F00000068000000005", "DOWNLOAD FM-2 (ADCS SPI3): SEEK-POINTER", "FM-2");
-            AddCommandRow(dataGridView2, "53011DD4F50000048000000045", "DOWNLOAD FM-2 (ADCS SPI3): CAM-RGB", "FM-2");
-            AddCommandRow(dataGridView2, "53011DD4F60000056000000045", "DOWNLOAD FM-2 (ADCS SPI3): CAM-NIR", "FM-2");
-            AddCommandRow(dataGridView2, "53011DD4F7000006A000000005", "DOWNLOAD FM-2 (ADCS SPI3): EPDM", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED3F30000000000000000", "ERASE FM-2 (ADCS SPI3): HK-1", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED3FA0000000000000000", "ERASE FM-2 (ADCS SPI3): HK-2", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED3F10000000000000000", "ERASE FM-2 (ADCS SPI3): FLAG", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED3F40000000000000000", "ERASE FM-2 (ADCS SPI3): RSV-TABLE", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED3F00000000000000000", "ERASE FM-2 (ADCS SPI3): SEEK-POINTER", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED4F50000000000000000", "ERASE FM-2 (ADCS SPI3): CAM-NIR", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED4F60000000000000000", "ERASE FM-2 (ADCS SPI3): CAM-RGB", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED4F70000000000000000", "ERASE FM-2 (ADCS SPI3): EPDM", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED4F80000000000000000", "ERASE FM-2 (ADCS SPI3): ADCS", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED4FB0000000000000000", "ERASE FM-2 (ADCS SPI3): DP-M", "FM-2");
-            AddCommandRow(dataGridView2, "53011ED4FC0000000000000000", "ERASE External Flash FM-2 (All Partitions)", "FM-2");
-            AddCommandRow(dataGridView2, "5301FFBEBB0000000000000000", "Erase ALL Flash 2 (Mission Bus FM-2 - Legacy)", "FM-2");
+            foreach (var c in MissionBusCommands)
+            {
+                AddCommandRow(dataGridView2, c.Item1, c.Item2, c.Item3);
+            }
         }
 
         private void PopulateDefaultGsCommunicatorCommands()
@@ -388,7 +432,6 @@ namespace OpenBirdsOperation
             AddCommandRow(dataGridView1, "53011DD2F50000048000000045", "Camera RGB Data Downlink from Flash (0x04800000, 69 Pkts)", "Camera");
             AddCommandRow(dataGridView1, "53011DD2F60000058000000045", "Camera NIR Data Downlink from Flash (0x05800000, 69 Pkts)", "Camera");
             AddCommandRow(dataGridView1, "53011DD1F50000000000000001", "Ping Satellite Alive Check (PING -> ALIVE! PONG)", "OBC");
-            AddCommandRow(dataGridView1, "5304CC5EBD0000000000000000", "Run Camera Mission (Instant)", "Camera");
             AddCommandRow(dataGridView1, "5309CC5EBD0000000000000000", "Run Camera Mission VGA (0xCE -> ADCS -> CAM)", "Camera");
             AddCommandRow(dataGridView1, "530ACC5EBD0000000000000000", "Run Camera Mission QVGA (0xCA -> ADCS -> CAM)", "Camera");
             AddCommandRow(dataGridView1, "53041ED3F30000000000000000", "Delete Cam Stored Data in Camera Payload (0xCD)", "Camera");
