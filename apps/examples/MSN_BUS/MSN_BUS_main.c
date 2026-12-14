@@ -127,7 +127,7 @@ typedef enum
 #define ADCS_MTQ_SETTLE_MS          120u    /* Coil magnetic decay before mag read */
 #define ADCS_SPI_FREQ               650000u /* Mode 0, 8-bit, <= 1 MHz */
 
-#define CAM_CAPTURE_TIME_MS         180000u /* 3-min safety ceiling for large RGB + NIR images */
+#define CAM_CAPTURE_TIME_MS         240000u /* 4-min safety ceiling for large RGB + NIR images */
 #define CAM_BOOT_DELAY_MS           200u
 #define CAM_TRIGGER_RETRY_MS        1500u
 #define CAM_POST_IMAGES_IDLE_MS     500u
@@ -136,13 +136,13 @@ typedef enum
 #define OBC_RX_BUFFER_SIZE          256u
 #define OBC_RX_BUFFER_MASK          (OBC_RX_BUFFER_SIZE - 1u)
 
-#define CAM_RX_BUFFER_SIZE          65536u  /* 64 KB SRAM buffer for large JPEGs */
+#define CAM_RX_BUFFER_SIZE          131072u /* 128 KB SRAM buffer for large JPEGs */
 #define CAM_RX_BUFFER_MASK          (CAM_RX_BUFFER_SIZE - 1u)
 
 #define CAM_TX_CHUNK_SIZE           128u
 #define CAM_UART_TIMEOUT            500u
-#define CAM_TX_CHUNK_PACE_MS        40u     /* 128 B / 40 ms = 3.2 KB/s (640 ms OBC buffer margin) */
-#define CAM_INTER_IMAGE_PAUSE_MS    2500u   /* 2.5 s quiet window after Frame 1 FF D9 for OBC NIR mount */
+#define CAM_TX_CHUNK_PACE_MS        25u     /* 128 B / 25 ms = 5.12 KB/s */
+#define CAM_INTER_IMAGE_PAUSE_MS    1500u   /* 1.5 s quiet window after Frame 1 FF D9 for OBC NIR mount */
 
 #define CAM_PACKETS_PER_SENSOR      1u
 #define CAM_EXPECTED_PACKETS        2u

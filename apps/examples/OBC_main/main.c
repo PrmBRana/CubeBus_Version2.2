@@ -1630,7 +1630,7 @@ static bool check_camera_data_available(void)
 #define CAM_SOI_WAIT_MS           45000
 #define CAM_POST_EOI_SILENCE_MS   300
 #define CAM_IDLE_TIMEOUT_MS       45000
-#define CAM_TOTAL_TIMEOUT_MS      180000 /* 3-min safety ceiling for large RGB + NIR images */
+#define CAM_TOTAL_TIMEOUT_MS      240000 /* 4-min safety ceiling for large RGB + NIR images */
 
 static uint32_t g_cam_rb_drops = 0;
 
@@ -1672,7 +1672,7 @@ static void push_cam_chunk_to_rb(uint32_t frame_id, const uint8_t *data,
 
   /* Push burst chunk to ring buffer; let dedicated littlefs daemon (PID 4)
    * write to Flash on its own stack — NEVER mount/write on obc_main's stack! */
-  int retries = 10;
+  int retries = 100; /* Up to 200 ms wait for LittleFS flush / partition switch */
   int wret = -1;
   while (retries-- > 0)
     {
