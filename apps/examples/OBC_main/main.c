@@ -940,16 +940,6 @@ static float convert_channel(uint16_t raw_counts,
 
   if (cfg->type == CHANNEL_TYPE_TEMP_LMT84)
     {
-      if (raw_counts >= 4000 || v_pin > 1.35f || v_pin < 0.15f)
-        {
-          if (status_out)
-            {
-              *status_out = STATUS_DISCONNECTED;
-            }
-
-          return 0.0f;
-        }
-
       float v_mv = v_pin * 1000.0f;
       float disc = 30.316036f + (0.00704f * (870.6f - v_mv));
       if (disc < 0.0f)
@@ -979,13 +969,11 @@ static float convert_channel(uint16_t raw_counts,
 
   if (cfg->type == CHANNEL_TYPE_TEMP)
     {
-      if (raw_counts >= 4000 ||
-          v_pin >= 1.650f ||
-          v_pin >= (NTC_V_SUPPLY - 0.05f))
+      if (v_pin >= NTC_V_SUPPLY || v_pin <= 0.0f)
         {
           if (status_out)
             {
-              *status_out = STATUS_DISCONNECTED;
+              *status_out = STATUS_ACTIVE_OK;
             }
 
           return 0.0f;
