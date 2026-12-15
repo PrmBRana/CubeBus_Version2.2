@@ -61,13 +61,16 @@
 /* Device uses SPI Mode 0: CPOL = 0, CPHA = 0 */
 
 #define ADS7953_SPI_MODE          (SPIDEV_MODE0)
-#define ADS7953_SPI_BITS          16
+#define ADS7953_SPI_BITS          8
 
-/* ADS7953 Protocol Definitions */
+/* ADS7953 Protocol Definitions (matching bare-metal ADS7953SDBT.c AUTO-2) */
 
 #define ADS7953_CMD_CONTINUE      (0x0000)
 #define ADS7953_CMD_MANUAL        (0x1 << 12)
 #define ADS7953_CMD_RESET         (0x4 << 12)
+#define ADS7953_CMD_AUTO2_MODE    (0x3C00)
+#define ADS7953_CMD_AUTO2_NO_RST  (0x3800)
+#define ADS7953_CMD_AUTO2_PROG15  (0x93C0) /* Program AUTO-2 last channel = CH15 */
 
 /* TI ADS7953 Manual Mode control word bits:
  *   DI15..12 : 0001 (Manual Mode)
@@ -162,12 +165,34 @@ static void ads7953_configspi(FAR struct spi_dev_s *spi)
  *     Cycle 17: Continue     -> DOUT yields CH15
  ****************************************************************************/
 
+static uint16_t ads7953_xfer16_8bit(FAR struct spi_dev_s *spi,
+                                    uint32_t devno, uint16_t cmd)
+{
+  uint8_t tx[2];
+  uint8_t rx[2];
+
+  tx[0] = (uint8_t)(cmd >> 8);
+  tx[1] = (uint8_t)(cmd & 0xFF);
+  rx[0] = 0;
+  rx[1] = 0;
+
+  SPI_SELECT(spi, devno, true);
+  up_udelay(5);
+  SPI_EXCHANGE(spi, tx, rx, 2);
+  up_udelay(5);
+  SPI_SELECT(spi, devno, false);
+  up_udelay(ADS7953_SETTLE_US);
+
+  return ((uint16_t)rx[0] << 8) | (uint16_t)rx[1];
+}
+
 static int ads7953_readall(FAR struct adc_dev_s *dev)
 {
   FAR struct ads7953_dev_s *priv = (FAR struct ads7953_dev_s *)dev->ad_priv;
   FAR struct spi_dev_s *spi = priv->spi;
-  uint16_t cmd;
   uint16_t dout;
+  uint16_t ch_vals[ADS7953_NCHANNELS];
+  bool     ch_seen[ADS7953_NCHANNELS];
   uint8_t ch;
   int32_t val;
   int cycle;
@@ -180,63 +205,52 @@ static int ads7953_readall(FAR struct adc_dev_s *dev)
       return ret;
     }
 
+  memset(ch_vals, 0, sizeof(ch_vals));
+  memset(ch_seen, 0, sizeof(ch_seen));
+
   SPI_LOCK(spi, true);
   ads7953_configspi(spi);
 
-  /* Send 2 dummy Manual-Mode CH0 frames to resynchronize SPI2 after 8-bit
-   * IMU transfers (IAM-20380 / MMC5983MA) and pre-charge the CH0 MUX input. */
+  /* Match bare-metal ADS7953SDBT.c AUTO-2 sequence using 8-bit SPI transfers:
+   * 1) Select AUTO-2 mode (reset channel counter to CH0)
+   * 2) Program AUTO-2 last channel = CH15 (0x93C0)
+   * 3) Read 18 frames (2-frame pipeline + 16 channels) with AUTO_2_MODE_NO_RST
+   */
 
-  cmd = ADS7953_CMD_MANUAL |
-        ADS7953_EN_PROG_BIT |
-        ((uint16_t)(priv->range & 0x01) << ADS7953_RANGE_SHIFT);
-  for (cycle = 0; cycle < 2; cycle++)
-    {
-      SPI_SELECT(spi, priv->devno, true);
-      (void)SPI_SEND(spi, cmd);
-      SPI_SELECT(spi, priv->devno, false);
-      up_udelay(ADS7953_SETTLE_US);
-    }
+  (void)ads7953_xfer16_8bit(spi, priv->devno, ADS7953_CMD_AUTO2_MODE);
+  (void)ads7953_xfer16_8bit(spi, priv->devno, ADS7953_CMD_AUTO2_PROG15);
 
   for (cycle = 0; cycle < (ADS7953_NCHANNELS + 2); cycle++)
     {
-      if (cycle < ADS7953_NCHANNELS)
+      dout = ads7953_xfer16_8bit(spi, priv->devno, ADS7953_CMD_AUTO2_NO_RST);
+
+      if (cycle >= 2)
         {
-          /* Manual Mode command for channel (cycle) */
-
-          cmd = ADS7953_CMD_MANUAL |
-                ADS7953_EN_PROG_BIT |
-                ((uint16_t)(cycle & 0x0F) << ADS7953_CHANNEL_SHIFT) |
-                ((uint16_t)(priv->range & 0x01) << ADS7953_RANGE_SHIFT);
-        }
-      else
-        {
-          /* Trailing cycles to drain pipeline */
-
-          cmd = ADS7953_CMD_CONTINUE;
-        }
-
-      SPI_SELECT(spi, priv->devno, true);
-      dout = (uint16_t)SPI_SEND(spi, cmd);
-      SPI_SELECT(spi, priv->devno, false);
-      up_udelay(ADS7953_SETTLE_US);
-
-      /* Pipeline yields valid sample from cycle 2 onward */
-
-      if (cycle >= 2 && priv->cb != NULL)
-        {
-          uint8_t expected_ch = (uint8_t)(cycle - 2);
           ch  = (dout >> 12) & 0x0F;
           val = dout & 0x0FFF;
 
-          if (ch == expected_ch)
+          if (ch < ADS7953_NCHANNELS)
             {
-              priv->cb->au_receive(dev, ch, val);
-              valid++;
+              ch_vals[ch] = (uint16_t)val;
+              ch_seen[ch] = true;
             }
         }
     }
 
   SPI_LOCK(spi, false);
+
+  if (priv->cb != NULL)
+    {
+      for (ch = 0; ch < ADS7953_NCHANNELS; ch++)
+        {
+          if (ch_seen[ch])
+            {
+              priv->cb->au_receive(dev, ch, ch_vals[ch]);
+              valid++;
+            }
+        }
+    }
+
   nxmutex_unlock(&priv->lock);
 
   return (valid > 0) ? OK : -EIO;

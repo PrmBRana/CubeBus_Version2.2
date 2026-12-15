@@ -210,7 +210,7 @@ namespace OpenBirdsOperation
         public commandList commandList;
 
         public string rootPath;
-        public DateTime dtAppStart = DateTime.UtcNow;
+        public DateTime dtAppStart = DateTime.Now;
         public string savingRootPath;
         public string tlePath;
         public string freqPath;
@@ -1302,7 +1302,7 @@ namespace OpenBirdsOperation
 
                 await Task.Delay(750);
                 ChangeDownlinkFrequency();
-                DateTime dt = DateTime.UtcNow;
+                DateTime dt = DateTime.Now;
                 string time = dt.ToString("yyyy/MM/dd HH:mm:ss");
 
                 //            RxDataTextBox.Text += "#(" + time + ")" + " CMD: " + Sending_command + "\n";
@@ -2313,7 +2313,7 @@ namespace OpenBirdsOperation
                 pktCountStr = pkts.ToString(CultureInfo.InvariantCulture);
             }
 
-            string ts = "#(" + DateTime.UtcNow.ToString("yyyy/MM/dd HH:mm:ss") + ")";
+            string ts = "#(" + DateTime.Now.ToString("yyyy/MM/dd HH:mm:ss") + ")";
             Task.Run(() =>
             {
                 lock (_addressExcelLock)

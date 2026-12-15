@@ -2073,8 +2073,9 @@ namespace OpenBirdsOperation
             try
             {
                 string storageRoot = operationMain.ResolveStorageDir("");
-                string ts = sessionStart.ToString("yyyyMMdd_HHmmss");
-                string dateDir = sessionStart.ToString("yyyyMMdd");
+                DateTime localStart = sessionStart.Kind == DateTimeKind.Utc ? sessionStart.ToLocalTime() : sessionStart;
+                string ts = localStart.ToString("yyyyMMdd_HHmmss");
+                string dateDir = localStart.ToString("yyyyMMdd");
 
                 if (!string.IsNullOrWhiteSpace(rawConsoleText))
                 {
@@ -2586,9 +2587,10 @@ namespace OpenBirdsOperation
                 int rRef = 2;
                 foreach (var b in beacons)
                 {
+                    DateTime bLocal = b.TimestampUtc.Kind == DateTimeKind.Utc ? b.TimestampUtc.ToLocalTime() : b.TimestampUtc;
                     wsRef.Cells[rRef, 1].Value = b.Index.ToString("D2");
-                    wsRef.Cells[rRef, 2].Value = b.TimestampUtc.ToString("yyyy-MM-dd");
-                    wsRef.Cells[rRef, 3].Value = b.TimestampUtc.ToString("HH:mm:ss");
+                    wsRef.Cells[rRef, 2].Value = bLocal.ToString("yyyy-MM-dd");
+                    wsRef.Cells[rRef, 3].Value = bLocal.ToString("HH:mm:ss");
                     wsRef.Cells[rRef, 4].Value = b.RawText ?? "";
                     wsRef.Cells[rRef, 5].Value = b.CwType ?? "";
                     rRef++;
@@ -2597,7 +2599,7 @@ namespace OpenBirdsOperation
 
                 var ws = pkg.Workbook.Worksheets.Add("CW_Beacon_Telemetry");
                 string[] hdrs = {
-                    "SN", "Timestamp (UTC)", "Elapsed (s)", "Interval (s)", "CW Type",
+                    "SN", "Timestamp (Local)", "Elapsed (s)", "Interval (s)", "CW Type",
                     "Callsign OK", "Complete OK", "RSSI (dBm)",
                     "Bat Voltage (V)", "Solar Voltage (V)",
                     "Antenna Temp (C)", "Battery Temp (C)", "BPB Temp (C)",
@@ -2610,8 +2612,9 @@ namespace OpenBirdsOperation
                 int r = 2;
                 foreach (var b in beacons)
                 {
+                    DateTime bLocal = b.TimestampUtc.Kind == DateTimeKind.Utc ? b.TimestampUtc.ToLocalTime() : b.TimestampUtc;
                     ws.Cells[r, 1].Value = b.Index;
-                    ws.Cells[r, 2].Value = b.TimestampUtc.ToString("yyyy-MM-dd HH:mm:ss");
+                    ws.Cells[r, 2].Value = bLocal.ToString("yyyy-MM-dd HH:mm:ss");
                     ws.Cells[r, 3].Value = b.ElapsedSec;
                     if (b.IntervalSec.HasValue) ws.Cells[r, 4].Value = b.IntervalSec.Value;
                     ws.Cells[r, 5].Value = b.CwType ?? "";
