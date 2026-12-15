@@ -980,7 +980,7 @@ static float convert_channel(uint16_t raw_counts,
   if (cfg->type == CHANNEL_TYPE_TEMP)
     {
       if (raw_counts >= 4000 ||
-          v_pin >= 1.720f ||
+          v_pin >= 1.650f ||
           v_pin >= (NTC_V_SUPPLY - 0.05f))
         {
           if (status_out)
