@@ -962,7 +962,7 @@ static float convert_channel(uint16_t raw_counts,
       return temp_c;
     }
 
-/* NTC temperature:
+/* NTC temperature (GAG10K3976B1 10K NTC thermistor + 10K pullup to 2.500V REF):
  * Sheet 6 U3 (MAX44250 @ MAIN_3.3V) input common-mode ceiling is VDD - 1.5V (~1.74V),
  * so open/disconnected NTC inputs (pulled up to REF = 2.500V) saturate at ~1.74V.
  */
@@ -2923,6 +2923,7 @@ static int ensure_named_partition_mounted(const char *dev, const char *mnt)
         }
       printf("[OBC_MAIN] ERROR: mount(%s -> %s) failed (errno=%d) - preserving flash data (no forceformat)\n",
              dev, mnt, err);
+      obc_trigger_wdt_reset("mount failed while reading/storing");
       return -err;
     }
   return 0;
