@@ -969,24 +969,21 @@ static float convert_channel(uint16_t raw_counts,
 
   if (cfg->type == CHANNEL_TYPE_TEMP)
     {
-      if (v_pin >= NTC_V_SUPPLY || v_pin <= 0.0f)
-        {
-          if (status_out)
-            {
-              *status_out = STATUS_ACTIVE_OK;
-            }
-
-          return 0.0f;
-        }
-
       {
+        float v_safe = (v_pin <= 0.0f) ? 0.0001f : v_pin;
+        float denom  = NTC_V_SUPPLY - v_safe;
         float r_ntc;
         float steinhart;
         float temp_c;
 
+        if (denom < 0.0001f)
+          {
+            denom = 0.0001f;
+          }
+
         r_ntc =
           NTC_R_PULLUP *
-          (v_pin / (NTC_V_SUPPLY - v_pin));
+          (v_safe / denom);
 
         if (r_ntc <= 0.0f)
           {
