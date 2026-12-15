@@ -200,6 +200,7 @@ static int storage_mount_locked(uint8_t part)
 
       printf("[STORAGE] ERROR: mount(%s) autoformat failed (errno=%d) - preserving flash data (no forceformat)\n",
              p->dev_path, last_err);
+      obc_trigger_wdt_reset("mount failed while storing");
       return -last_err;
     }
 

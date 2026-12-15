@@ -320,11 +320,11 @@ g_adc1_cfg[ADS7953_CHANNELS] =
   { "ANT_TEMP",       CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
   { "BATT_TEMP",      CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
   { "TEMP_BPB",       CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
-  { "TEMP1",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
-  { "TEMP5",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
-  { "TEMP4",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
-  { "TEMP3",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
-  { "TEMP2",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
+  { "TEMP1",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
+  { "TEMP5",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
+  { "TEMP4",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
+  { "TEMP3",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
+  { "TEMP2",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
 };
 
 /****************************************************************************
@@ -940,6 +940,16 @@ static float convert_channel(uint16_t raw_counts,
 
   if (cfg->type == CHANNEL_TYPE_TEMP_LMT84)
     {
+      if (raw_counts >= 4000 || v_pin > 1.35f || v_pin < 0.15f)
+        {
+          if (status_out)
+            {
+              *status_out = STATUS_DISCONNECTED;
+            }
+
+          return 0.0f;
+        }
+
       float v_mv = v_pin * 1000.0f;
       float disc = 30.316036f + (0.00704f * (870.6f - v_mv));
       if (disc < 0.0f)
@@ -962,28 +972,33 @@ static float convert_channel(uint16_t raw_counts,
       return temp_c;
     }
 
-/* NTC temperature (GAG10K3976B1 10K NTC thermistor + 10K pullup to 2.500V REF):
+/* NTC temperature:
  * Sheet 6 U3 (MAX44250 @ MAIN_3.3V) input common-mode ceiling is VDD - 1.5V (~1.74V),
  * so open/disconnected NTC inputs (pulled up to REF = 2.500V) saturate at ~1.74V.
  */
 
   if (cfg->type == CHANNEL_TYPE_TEMP)
     {
+      if (raw_counts >= 4000 ||
+          v_pin >= 1.720f ||
+          v_pin >= (NTC_V_SUPPLY - 0.05f))
+        {
+          if (status_out)
+            {
+              *status_out = STATUS_DISCONNECTED;
+            }
+
+          return 0.0f;
+        }
+
       {
-        float v_safe = (v_pin <= 0.0f) ? 0.0001f : v_pin;
-        float denom  = NTC_V_SUPPLY - v_safe;
         float r_ntc;
         float steinhart;
         float temp_c;
 
-        if (denom < 0.0001f)
-          {
-            denom = 0.0001f;
-          }
-
         r_ntc =
           NTC_R_PULLUP *
-          (v_safe / denom);
+          (v_pin / (NTC_V_SUPPLY - v_pin));
 
         if (r_ntc <= 0.0f)
           {
@@ -2923,6 +2938,7 @@ static int ensure_named_partition_mounted(const char *dev, const char *mnt)
         }
       printf("[OBC_MAIN] ERROR: mount(%s -> %s) failed (errno=%d) - preserving flash data (no forceformat)\n",
              dev, mnt, err);
+      obc_trigger_wdt_reset("mount failed while reading/storing");
       return -err;
     }
   return 0;
