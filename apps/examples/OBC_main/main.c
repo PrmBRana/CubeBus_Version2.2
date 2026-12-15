@@ -320,11 +320,11 @@ g_adc1_cfg[ADS7953_CHANNELS] =
   { "ANT_TEMP",       CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
   { "BATT_TEMP",      CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
   { "TEMP_BPB",       CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
-  { "TEMP1",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
-  { "TEMP5",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
-  { "TEMP4",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
-  { "TEMP3",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
-  { "TEMP2",          CHANNEL_TYPE_TEMP,       "C",  1.0f,            0.0f, false },
+  { "TEMP1",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
+  { "TEMP5",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
+  { "TEMP4",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
+  { "TEMP3",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
+  { "TEMP2",          CHANNEL_TYPE_TEMP_LMT84, "C",  1.0f,            0.0f, false },
 };
 
 /****************************************************************************
@@ -2938,7 +2938,6 @@ static int ensure_named_partition_mounted(const char *dev, const char *mnt)
         }
       printf("[OBC_MAIN] ERROR: mount(%s -> %s) failed (errno=%d) - preserving flash data (no forceformat)\n",
              dev, mnt, err);
-      obc_trigger_wdt_reset("mount failed while reading/storing");
       return -err;
     }
   return 0;
