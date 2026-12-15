@@ -2923,7 +2923,6 @@ static int ensure_named_partition_mounted(const char *dev, const char *mnt)
         }
       printf("[OBC_MAIN] ERROR: mount(%s -> %s) failed (errno=%d) - preserving flash data (no forceformat)\n",
              dev, mnt, err);
-      obc_trigger_wdt_reset("mount failed while reading/storing");
       return -err;
     }
   return 0;
