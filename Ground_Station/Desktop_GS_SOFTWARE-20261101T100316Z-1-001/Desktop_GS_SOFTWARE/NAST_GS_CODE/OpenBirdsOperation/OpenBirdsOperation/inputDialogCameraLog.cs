@@ -194,6 +194,12 @@ namespace OpenBirdsOperation
             rTBoxRaw.AppendText(line + Environment.NewLine);
             rTBoxRaw.SelectionStart = rTBoxRaw.Text.Length;
             rTBoxRaw.ScrollToCaret();
+            if (line.IndexOf("\"type\":\"NACK\"", StringComparison.OrdinalIgnoreCase) >= 0 ||
+                line.IndexOf("[SATELLITE-NACK]", StringComparison.OrdinalIgnoreCase) >= 0)
+            {
+                lblStatus.Text = "REJECTED (NACK: Flash CAM_LOG Empty / Out of Range)";
+                return;
+            }
             TryLiveDecode();
         }
 
@@ -232,9 +238,9 @@ namespace OpenBirdsOperation
                 }
 
                 var bytes = ExtractHexBytes(raw);
-                if (bytes.Count < 10) return;
+                if (bytes.Count < 4) return;
                 var info = GsExcelLogger.DecodeCamLogPayload(bytes.ToArray());
-                if (info == null || !info.HasAnySummary) return;
+                if (info == null || !info.HasValidFrame) return;
 
                 rTBoxDecoded.Text = info.FormatDetailedReport();
                 lblStatus.Text = info.FormatCompactSummary();
@@ -256,7 +262,7 @@ namespace OpenBirdsOperation
 
                 var bytes = ExtractHexBytes(raw);
                 var info = GsExcelLogger.DecodeCamLogPayload(bytes.ToArray());
-                if (info == null || !info.HasAnySummary)
+                if (info == null || !info.HasValidFrame)
                 {
                     MessageBox.Show("Could not find a valid Camera Log frame (CA D8 ... CA D9).", "Camera_Log_Decoder", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     return;
@@ -268,10 +274,13 @@ namespace OpenBirdsOperation
                 if (saveExcel)
                 {
                     string camLogDir = operationMain.ResolveStorageDir("CAM_DETAILS/CAM_LOGS");
-                    string camLogXlsx = Path.Combine(camLogDir, DateTime.UtcNow.ToString("yyyyMMdd_HHmmss") + "_CAM_LOG_Data_Verification.xlsx");
+                    string ts = DateTime.UtcNow.ToString("yyyyMMdd_HHmmss");
+                    string camLogTxt = Path.Combine(camLogDir, ts + "_CAM_LOG_Decoded.txt");
+                    string camLogXlsx = Path.Combine(camLogDir, ts + "_CAM_LOG_Data_Verification.xlsx");
+                    GsExcelLogger.WriteDecodedCamLogText(camLogTxt, info, bytes.ToArray());
                     GsExcelLogger.WriteDecodedCamLogExcel(camLogXlsx, info, bytes.ToArray());
-                    lblStatus.Text = "Saved: " + camLogXlsx;
-                    MessageBox.Show($"Camera Log decoded and saved to:\n{camLogXlsx}", "Camera_Log_Decoder", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    lblStatus.Text = "Saved TXT & XLSX: " + camLogTxt;
+                    MessageBox.Show($"Camera Log decoded and saved to:\n{camLogTxt}\n{camLogXlsx}", "Camera_Log_Decoder", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 }
             }
             catch (Exception ex)

@@ -188,28 +188,41 @@ static const struct msn_flash_part_s g_msn_flash_parts[] =
   { "Part_Size", "/dev/part_size", "/mnt/part_size", "/mnt/part_size/size.bin",     0x07E00000u,  2u * 1024u * 1024u },
 };
 
-static int         g_backup_fd   = -1;
-static const char *g_backup_mnt  = NULL;
-static uint8_t     g_cam_bkp_img = 0u;
+static int         g_backup_fd      = -1;
+static const char *g_backup_mnt     = NULL;
+static const char *g_backup_name    = NULL;
+static const char *g_backup_file    = NULL;
+static uint32_t    g_backup_written = 0u;
+static uint8_t     g_cam_bkp_img    = 0u;
+
+static uint32_t get_tick_ms(void);
+static int      uart_write_all(int fd, const uint8_t *buf, uint16_t len, uint32_t timeout_ms);
+static void     Debug_Printf(const char *format, ...);
 
 static void msn_backup_close(void)
 {
   if (g_backup_fd >= 0)
     {
+      off_t total_sz = lseek(g_backup_fd, 0, SEEK_END);
       fsync(g_backup_fd);
       close(g_backup_fd);
       g_backup_fd = -1;
+      if (g_backup_written > 0u && g_backup_name != NULL && g_backup_file != NULL)
+        {
+          Debug_Printf("[ADCS BACKUP] SUCCESSFULLY STORED %s -> %s (this=%lu B, total=%ld B)\r\n",
+                       g_backup_name, g_backup_file,
+                       (unsigned long)g_backup_written, (long)total_sz);
+        }
     }
+  g_backup_name    = NULL;
+  g_backup_file    = NULL;
+  g_backup_written = 0u;
   if (g_backup_mnt != NULL)
     {
       umount(g_backup_mnt);
       g_backup_mnt = NULL;
     }
 }
-
-static uint32_t get_tick_ms(void);
-static int      uart_write_all(int fd, const uint8_t *buf, uint16_t len, uint32_t timeout_ms);
-static void     Debug_Printf(const char *format, ...);
 
 static bool msn_backup_open(const struct msn_flash_part_s *part, bool append)
 {
@@ -245,7 +258,10 @@ static bool msn_backup_open(const struct msn_flash_part_s *part, bool append)
           (void)write(g_backup_fd, pad, pad_len);
         }
     }
-  g_backup_mnt = part->mnt_path;
+  g_backup_mnt     = part->mnt_path;
+  g_backup_name    = part->name;
+  g_backup_file    = part->file_path;
+  g_backup_written = 0u;
   return true;
 }
 
@@ -253,7 +269,11 @@ static void msn_backup_write(const uint8_t *data, size_t len)
 {
   if (g_backup_fd >= 0 && data != NULL && len > 0u)
     {
-      write(g_backup_fd, data, len);
+      ssize_t w = write(g_backup_fd, data, len);
+      if (w > 0)
+        {
+          g_backup_written += (uint32_t)w;
+        }
     }
 }
 
@@ -904,6 +924,10 @@ static uint8_t  jpeg_wait_ff           = 0;
 static uint8_t  cam_log_stream_active  = 0;
 static uint8_t  cam_log_wait_ca        = 0;
 static uint8_t  cam_log_completed      = 0;
+static uint8_t  cam_post_log_requested = 0;
+static uint32_t cam_post_log_tick      = 0;
+static uint8_t  s_cam_log_bkp_active   = 0;
+static uint8_t  s_cam_log_bkp_cad9     = 0;
 static uint32_t cam_nonimage_bytes     = 0;
 
 /* Debug monitoring */
@@ -2076,6 +2100,10 @@ static void Camera_StartCaptureWithCmd(const uint8_t *cmd, uint8_t len)
   cam_log_stream_active   = 0;
   cam_log_wait_ca         = 0;
   cam_log_completed       = 0;
+  cam_post_log_requested  = 0;
+  cam_post_log_tick       = 0;
+  s_cam_log_bkp_active    = 0;
+  s_cam_log_bkp_cad9      = 0;
   cam_nonimage_bytes      = 0;
   cam_rx_activity_pending = 0;
   cam_first_byte          = 0;
@@ -2101,7 +2129,14 @@ static void Camera_StartCaptureWithCmd(const uint8_t *cmd, uint8_t len)
   /* Enable camera power (PB12 HIGH triggers OCP of camera board) */
   stm32_gpiowrite(GPIO_EN_CAM, true);
   g_cam_bkp_img = 0u;
-  msn_backup_open(msn_find_fm2_part(0xD4u, 0xF5u), true);
+  if (s_cam_trigger_cmd[0] == 0xCBu)
+    {
+      msn_backup_open(msn_find_fm2_part(0xD4u, 0xF1u), true);
+    }
+  else
+    {
+      msn_backup_open(msn_find_fm2_part(0xD4u, 0xF5u), true);
+    }
 
   cam_start_tick        = get_tick_ms();
   last_cam_trigger_tick = cam_start_tick;
@@ -2238,38 +2273,37 @@ static void Camera_ForwardOneChunk(void)
       return;
     }
 
-  static uint8_t s_cam_log_active = 0u;
-  static uint8_t s_cam_log_cad9   = 0u;
   while ((read_index != head_snapshot) && (count < CAM_TX_CHUNK_SIZE))
     {
       uint8_t b = cam_rx_buffer[read_index];
       tx_buffer[count++] = b;
       read_index = (uint16_t)((read_index + 1u) & CAM_RX_BUFFER_MASK);
 
-      if (sim_prev_ok && sim_prev == 0xCAu && b == 0xD8u && !sim_in_frame && g_cam_bkp_img == 0u)
+      if (sim_prev_ok && sim_prev == 0xCAu && b == 0xD8u && !sim_in_frame)
         {
-          if (!s_cam_log_active)
+          if (!s_cam_log_bkp_active)
             {
-              s_cam_log_active = 1u;
-              s_cam_log_cad9   = 0u;
+              s_cam_log_bkp_active = 1u;
+              s_cam_log_bkp_cad9   = 0u;
               msn_backup_open(msn_find_fm2_part(0xD4u, 0xF1u), true);
             }
         }
-      else if (s_cam_log_active && sim_prev_ok && sim_prev == 0xCAu && b == 0xD9u)
+      else if (s_cam_log_bkp_active && sim_prev_ok && sim_prev == 0xCAu && b == 0xD9u)
         {
-          s_cam_log_cad9++;
-          s_cam_log_active  = 0u;
-          chunk_hit_log_eoi = 1u;
-          msn_backup_open(msn_find_fm2_part(0xD4u, 0xF5u), true);
+          s_cam_log_bkp_cad9++;
+          s_cam_log_bkp_active = 0u;
+          chunk_hit_log_eoi    = 1u;
+          /* Do NOT switch away from CAM_LOG here — msn_backup_write() below must
+           * write this chunk into CAM_LOG first! Partition switch happens AFTER write. */
           break;
         }
       else if (sim_prev_ok && sim_prev == 0xFFu)
         {
           if (b == 0xD8u)
             {
-              if (s_cam_log_active)
+              if (s_cam_log_bkp_active)
                 {
-                  s_cam_log_active = 0u;
+                  s_cam_log_bkp_active = 0u;
                   msn_backup_open(msn_find_fm2_part(0xD4u, 0xF5u), true);
                 }
               sim_in_frame = 1;
@@ -2334,9 +2368,20 @@ static void Camera_ForwardOneChunk(void)
             {
               static const uint8_t k_log_eoi4[8] = { 0xCAu, 0xD9u, 0xCAu, 0xD9u, 0xCAu, 0xD9u, 0xCAu, 0xD9u };
               uart_write_all(g_fd_uart7, k_log_eoi4, 8u, CAM_UART_TIMEOUT);
+              msn_backup_write(k_log_eoi4, 8u);
             }
-          cam_next_tx_tick = get_tick_ms() + CAM_TX_CHUNK_PACE_MS;
-          Debug_Printf("[CAM] LOG EOI (5x CA D9) forwarded to OBC\r\n");
+          if (s_cam_trigger_cmd[0] == 0xCBu || g_cam_bkp_img >= 2u)
+            {
+              msn_backup_close();
+              cam_next_tx_tick = get_tick_ms() + CAM_TX_CHUNK_PACE_MS;
+            }
+          else
+            {
+              /* Inline log arrived BEFORE RGB: flush CAM_LOG and switch backup to CAM_RGB */
+              msn_backup_open(msn_find_fm2_part(0xD4u, 0xF5u), true);
+              cam_next_tx_tick = get_tick_ms() + 400u;
+            }
+          Debug_Printf("[CAM] LOG EOI (5x CA D9) stored to CAM_LOG & forwarded to OBC\r\n");
         }
       else
         {
@@ -3065,7 +3110,27 @@ int main(int argc, FAR char *argv[])
        * 5. CAMERA TIMEOUT / EARLY COMPLETION
        * ========================================= */
       if (cam_active &&
-          ((jpeg_completed_count >= CAM_EXPECTED_IMAGES) ||
+          (s_cam_trigger_cmd[0] == CAM_COMMAND || s_cam_trigger_cmd[0] == 0xCEu) &&
+          (jpeg_completed_count >= CAM_EXPECTED_IMAGES) &&
+          !cam_log_completed && !cam_post_log_requested &&
+          Camera_BufferEmpty() &&
+          ((uint32_t)(get_tick_ms() - last_cam_rx_tick) >= 1500u))
+        {
+          /* Fallback for CAM_BBM firmware that caches REPORT_TXT at end of capture:
+           * fetch 0xCB while PB12 EN_CAM is still HIGH so RAM report is not lost! */
+          const uint8_t cb_req = 0xCBu;
+          uart_write_all(g_fd_uart8, &cb_req, 1u, 50u);
+          cam_post_log_requested = 1u;
+          cam_post_log_tick      = get_tick_ms();
+          Debug_Printf("[CAM] Post-capture log fetch -> sent 0xCB (PB12 still HIGH)\r\n");
+        }
+
+      if (cam_active &&
+          (((jpeg_completed_count >= CAM_EXPECTED_IMAGES) &&
+            (cam_log_completed ||
+             (s_cam_trigger_cmd[0] != CAM_COMMAND && s_cam_trigger_cmd[0] != 0xCEu) ||
+             (cam_post_log_requested &&
+              ((uint32_t)(get_tick_ms() - cam_post_log_tick) >= 4000u)))) ||
            (s_cam_trigger_cmd[0] == 0xCBu && cam_log_completed)) &&
           Camera_BufferEmpty() &&
           ((uint32_t)(get_tick_ms() - last_cam_rx_tick) >= CAM_POST_IMAGES_IDLE_MS))

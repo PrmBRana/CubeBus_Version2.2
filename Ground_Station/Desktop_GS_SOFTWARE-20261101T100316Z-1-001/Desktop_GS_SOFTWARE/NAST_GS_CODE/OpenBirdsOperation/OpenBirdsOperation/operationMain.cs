@@ -3644,6 +3644,10 @@ namespace OpenBirdsOperation
                 {
                     inputDialogCamera.AppendLiveCameraLine(line);
                 }
+                if (inputDialogCameraLog != null && !inputDialogCameraLog.IsDisposed)
+                {
+                    inputDialogCameraLog.AppendLiveCamLogLine(line);
+                }
             }
 
             // Track active FLASH / CAMERA / HK packet progress (pkt # / total) from GS JSON
@@ -3671,7 +3675,7 @@ namespace OpenBirdsOperation
                     int.TryParse(mTot.Groups[1].Value, out int totNum))
                 {
                     string mName = isCamJson
-                        ? (sessionExcelLogger.ActiveCameraPartitionBase == 0x05800000UL ? "CAM_NIR" : "CAM_RGB")
+                        ? (sessionExcelLogger.ActiveCameraPartitionBase == 0x05600000UL ? "CAM_NIR" : "CAM_RGB")
                         : (line.IndexOf("\"type\":\"HK\"", StringComparison.OrdinalIgnoreCase) >= 0
                             ? "HK"
                             : GetMissionNameFromAddr(lastFlashAddr));

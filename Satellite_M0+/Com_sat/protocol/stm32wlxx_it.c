@@ -133,11 +133,21 @@ void cpu2_uart_panic(const char *tag)
 
 void NMI_Handler(void)
 {
-    cpu2_uart_panic("NMI");
-    while (1)
+    uint32_t cifr = RCC->CIFR & (RCC_CIFR_CSSF | RCC_CIFR_LSECSSF);
+    uint32_t eccd = FLASH->ECCR & FLASH_ECCR_ECCD;
+
+    if (cifr)
     {
-        __NOP();
+        RCC->CICR = cifr;
+        return;
     }
+    if (eccd)
+    {
+        FLASH->ECCR = eccd;
+        return;
+    }
+
+    NVIC_SystemReset();
 }
 
 void Default_Handler_C(void)

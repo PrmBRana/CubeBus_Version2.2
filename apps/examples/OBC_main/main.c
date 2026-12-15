@@ -1645,7 +1645,8 @@ static uint32_t cam_elapsed_ms(const struct timespec *from)
 static void push_cam_chunk_to_rb(uint32_t frame_id, const uint8_t *data,
                                  uint16_t len, uint8_t is_last, uint8_t is_meta)
 {
-  storage_part_t part = (frame_id == 2) ? STORAGE_PART_CAM_NIR
+  storage_part_t part = (frame_id == 3) ? STORAGE_PART_CAM_LOG
+                      : (frame_id == 2) ? STORAGE_PART_CAM_NIR
                                         : STORAGE_PART_CAM_RGB;
   uint8_t flags = STORAGE_FLAG_APPEND;
   uint16_t clen = len;
@@ -2126,7 +2127,12 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
    * LittleFS mount latency never delays handshake or drops LPUART1 bytes. */
   storage_rb_flush();
   int rgb_prep_ret = -1;
-  if (expect_photos)
+  if (expect_logs)
+    {
+      storage_set_hold_mount(true);
+      storage_prepare_partition(STORAGE_PART_CAM_LOG, true, NULL);
+    }
+  else if (expect_photos)
     {
       storage_set_hold_mount(true);
       rgb_prep_ret = storage_prepare_partition(STORAGE_PART_CAM_RGB, true, NULL);
@@ -2135,11 +2141,6 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
           printf("[OBC_MAIN] WARNING: Pre-mount CAM_RGB failed (ret=%d) -> will retry on Photo 1 SOI\n",
                  rgb_prep_ret);
         }
-    }
-  else if (expect_logs)
-    {
-      storage_set_hold_mount(true);
-      storage_prepare_partition(STORAGE_PART_CAM_LOG, true, NULL);
     }
 
   /* 1. First enable PA0 (5V DC/DC) & PA12 (3.3V DC/DC), then trigger PC13 (MSN Board EN) */
@@ -2308,8 +2309,16 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
       uint8_t prev_b = 0;
       size_t current_captured_len = 0;
 
-      printf("[OBC_MAIN] [CAMERA LPUART1] Waiting up to %d ms for Photo 1 SOI (0xFFD8) -> %s\n",
-             CAM_SOI_WAIT_MS, CAM_FLASH_STORAGE_PATH);
+      if (expect_photos)
+        {
+          printf("[OBC_MAIN] [CAMERA LPUART1] Waiting up to %d ms for %sPhoto 1 SOI (0xFFD8) -> %s\n",
+                 CAM_SOI_WAIT_MS, expect_logs ? "CAM_LOG (0xCAD8) / " : "", CAM_FLASH_STORAGE_PATH);
+        }
+      else
+        {
+          printf("[OBC_MAIN] [CAMERA LPUART1] Waiting up to %d ms for CAM_LOG (0xCAD8) -> /mnt/cam_log/cam_log.bin\n",
+                 CAM_SOI_WAIT_MS);
+        }
 
       struct pollfd pfd;
       pfd.fd = fd;
@@ -2327,7 +2336,9 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
       bool adcs_nack = false;
 
       bool cam_log_done = false;
-      while ((expect_photos ? (current_photo <= max_photos) : !cam_log_done) && !adcs_nack)
+      bool waiting_post_log = false;
+      struct timespec t_post_log_start = t_total_start;
+      while ((expect_photos ? (current_photo <= max_photos || waiting_post_log) : !cam_log_done) && !adcs_nack)
         {
           uint32_t isr_err = WL55_LPUART1_ISR & 0x0FUL;
           if (isr_err)
@@ -2347,11 +2358,19 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
               break;
             }
 
+          /* Trailing post-NIR CAM_LOG wait timeout (6000 ms max) */
+          if (waiting_post_log && !in_cam_log &&
+              cam_elapsed_ms(&t_post_log_start) >= 6000)
+            {
+              waiting_post_log = false;
+              break;
+            }
+
           /* Waiting for SOI (0xFF 0xD8):
            * - Image 1: wait CAM_SOI_WAIT_MS after sending command.
            * - Image 2: wait CAM_SOI_WAIT_MS AFTER Image 1 was received.
            * If nothing is received within CAM_SOI_WAIT_MS, stop immediately. */
-          if (!in_photo && !in_cam_log && !cam_log_done &&
+          if (!in_photo && !in_cam_log && (!cam_log_done || expect_photos) && !waiting_post_log &&
               cam_elapsed_ms(&t_photo_start) >= CAM_SOI_WAIT_MS)
             {
               if (current_photo == 1)
@@ -2410,6 +2429,17 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
                 {
                   photo2_len = current_captured_len;
                   current_photo = 3;
+                  in_photo = false;
+                  seen_eoi = false;
+                  eoi_count = 0;
+                  non_pad_after_eoi = 0;
+                  prev_b = 0;
+                  if (expect_logs && cam_log_len == 0)
+                    {
+                      waiting_post_log = true;
+                      clock_gettime(CLOCK_MONOTONIC, &t_post_log_start);
+                      continue;
+                    }
                   break;
                 }
             }
@@ -2460,12 +2490,20 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
                                 {
                                   flush_cam_write_buf_to_rb(3, write_buf, &write_buf_len, true);
                                   in_cam_log = false;
+                                  cam_log_done = true;
                                   prev_b = 0;
-                                  if (!expect_photos)
+                                  if (!expect_photos || waiting_post_log)
                                     {
-                                      cam_log_done = true;
+                                      waiting_post_log = false;
                                       break;
                                     }
+                                  /* Log arrived first: pre-mount CAM_RGB non-blocking for Photo 1 */
+                                  if (storage_rb_push(STORAGE_PART_CAM_RGB, STORAGE_FLAG_ALIGN128, NULL, 0) == 0)
+                                    {
+                                      rgb_prep_queued = true;
+                                    }
+                                  clock_gettime(CLOCK_MONOTONIC, &t_photo_start);
+                                  t_last = t_photo_start;
                                   continue;
                                 }
                             }
@@ -2685,6 +2723,13 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
             }
         }
 
+      /* Flush any pending CAM_LOG data BEFORE draining ring buffer and closing files */
+      if (in_cam_log && write_buf_len > 0)
+        {
+          flush_cam_write_buf_to_rb(3, write_buf, &write_buf_len, true);
+          in_cam_log = false;
+        }
+
       close(fd);
 
       /* Ensure all ring buffer chunks are drained and synced to Flash CAM partition */
@@ -2701,13 +2746,17 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
       long   rgb_file_sz = storage_get_last_final_filesize(STORAGE_PART_CAM_RGB);
       size_t nir_written = storage_get_last_final_written(STORAGE_PART_CAM_NIR);
       long   nir_file_sz = storage_get_last_final_filesize(STORAGE_PART_CAM_NIR);
+      size_t log_written = storage_get_last_final_written(STORAGE_PART_CAM_LOG);
+      long   log_file_sz = storage_get_last_final_filesize(STORAGE_PART_CAM_LOG);
 
       printf("[OBC] Power OFF: PC13(MSN), PA12(3V3), PA0(5V)\n");
       printf("[OBC_MAIN] [CAMERA SUMMARY] LPUART1 RX=%u B | ore=%lu | rb_drops=%lu | "
+             "LOG rx=%u B flash=+%u B (file=%ld B) | "
              "RGB rx=%u B flash=+%u B (file=%ld B, SOI@%lu ms) | "
              "NIR rx=%u B flash=+%u B (file=%ld B, SOI@%lu ms)\n",
              (unsigned)total_lpuart_rx, (unsigned long)lpuart_ore_cnt,
              (unsigned long)g_cam_rb_drops,
+             (unsigned)cam_log_len, (unsigned)log_written, log_file_sz,
              (unsigned)photo1_len, (unsigned)rgb_written, rgb_file_sz, (unsigned long)photo1_soi_ms,
              (unsigned)photo2_len, (unsigned)nir_written, nir_file_sz, (unsigned long)photo2_soi_ms);
       obc_msn_power(false);
@@ -2719,11 +2768,7 @@ static size_t camera_lpuart1_op(const uint8_t *tx_cmd, size_t tx_len,
 
       if (!expect_photos)
         {
-          if (in_cam_log && write_buf_len > 0)
-            {
-              flush_cam_write_buf_to_rb(3, write_buf, &write_buf_len, true);
-            }
-          return cam_log_len;
+          return (log_written > 0) ? log_written : cam_log_len;
         }
 
       if ((photo1_len >= 4 || photo2_len >= 4) &&
@@ -2795,10 +2840,7 @@ static size_t camera_capture_for_cmd(const uint8_t *cmd13)
   if (cmd13 != NULL && cmd13[1] == 0x09U)
     {
       const uint8_t ce = 0xCEU;
-      printf("[OBC] Camera VGA mission -> fetching logs first (0xCB)\n");
-      (void)camera_lpuart1_op(&cb, 1, true, false);
-      usleep(500000);
-      printf("[OBC] Camera VGA mission -> sending 0xCE\n");
+      printf("[OBC] Camera VGA mission -> sending 0xCE (CAM_LOG + RGB + NIR)\n");
       return camera_lpuart1_op(&ce, 1, true, true);
     }
   if (cmd13 != NULL && cmd13[1] == CMD_TYPE_CAMERA &&
@@ -2826,10 +2868,7 @@ static size_t camera_capture_for_cmd(const uint8_t *cmd13)
     }
 
   const uint8_t ca = 0xCAU;
-  printf("[OBC] Camera QVGA mission -> fetching logs first (0xCB)\n");
-  (void)camera_lpuart1_op(&cb, 1, true, false);
-  usleep(500000);
-  printf("[OBC] Camera QVGA mission -> sending 0xCA\n");
+  printf("[OBC] Camera QVGA mission -> sending 0xCA (CAM_LOG + RGB + NIR)\n");
   return camera_lpuart1_op(&ca, 1, true, true);
 }
 

@@ -668,8 +668,13 @@ namespace OpenBirdsOperation
                 outSb.AppendFormat("  HEX : {0}\r\n", hexSpaced.ToString().TrimEnd());
                 if (pl[1] != 0x00 && pl[1] != 0x01)
                 {
-                    outSb.AppendFormat("[SATELLITE-NACK] NACK/ERROR (0xEE) err=0x{0:X2} mission=0x{1:X2}\r\n", pl[1], pl[2]);
-                    outSb.AppendFormat("{{\"type\":\"NACK\",\"msg\":\"NACK (0xEE) err=0x{0:X2} mission=0x{1:X2}\"}}\r\n", pl[1], pl[2]);
+                    string errDesc = pl[1] == 0x05 ? "Flash Empty / Offset Out of Range"
+                                   : pl[1] == 0x02 ? "Invalid Cmd / Auth Failed"
+                                   : pl[1] == 0x03 ? "Busy / Timeout"
+                                   : pl[1] == 0x04 ? "Hardware / Flash Error"
+                                   : "Error";
+                    outSb.AppendFormat("[SATELLITE-NACK] NACK/ERROR (0xEE) err=0x{0:X2} ({2}) mission=0x{1:X2}\r\n", pl[1], pl[2], errDesc);
+                    outSb.AppendFormat("{{\"type\":\"NACK\",\"err\":{0},\"mission\":{1},\"msg\":\"NACK (0xEE) err=0x{0:X2} ({2}) mission=0x{1:X2}\"}}\r\n", pl[1], pl[2], errDesc);
                 }
                 else
                 {

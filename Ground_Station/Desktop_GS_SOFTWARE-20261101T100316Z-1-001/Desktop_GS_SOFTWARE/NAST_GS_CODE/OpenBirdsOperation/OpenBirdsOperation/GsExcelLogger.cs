@@ -490,9 +490,14 @@ namespace OpenBirdsOperation
                 rec.FlashSource = "LIVE";
                 if (pl[1] != 0x00 && pl[1] != 0x01)
                 {
+                    string errDesc = pl[1] == 0x05 ? "Flash Empty / Out of Range"
+                                   : pl[1] == 0x02 ? "Invalid Cmd / Auth Failed"
+                                   : pl[1] == 0x03 ? "Busy / Timeout"
+                                   : pl[1] == 0x04 ? "Hardware / Flash Error"
+                                   : "Error";
                     rec.Category = "NACK";
                     rec.StreamName = "NACK";
-                    rec.PayloadText = $"NACK (0xEE) err=0x{pl[1]:X2} mission=0x{pl[2]:X2}";
+                    rec.PayloadText = $"NACK (0xEE) err=0x{pl[1]:X2} ({errDesc}) mission=0x{pl[2]:X2}";
                     AddLinkEventLocked(rec.TimestampUtc, "NACK", rec.PayloadText, rec.RssiDbm);
                 }
                 else
@@ -2136,11 +2141,13 @@ namespace OpenBirdsOperation
                 if (camLogFromCamChunks.Count >= 4)
                 {
                     var decLog = DecodeCamLogPayload(camLogFromCamChunks.ToArray());
-                    if (decLog != null && decLog.HasAnySummary)
+                    if (decLog != null && decLog.HasValidFrame)
                     {
                         string camLogDir = Path.Combine(storageRoot, "CAM_DETAILS", "CAM_LOGS");
                         if (!Directory.Exists(camLogDir)) Directory.CreateDirectory(camLogDir);
+                        string camLogTxt = Path.Combine(camLogDir, ts + "_CAM_LOG_Decoded.txt");
                         string camLogXlsx = Path.Combine(camLogDir, ts + "_CAM_LOG_Data_Verification.xlsx");
+                        WriteDecodedCamLogText(camLogTxt, decLog, camLogFromCamChunks.ToArray());
                         WriteDecodedCamLogExcel(camLogXlsx, decLog, camLogFromCamChunks.ToArray());
                     }
                 }
@@ -3223,7 +3230,7 @@ namespace OpenBirdsOperation
             if (hasCamLogSof || (addr >= 0x06400000UL && addr < 0x06800000UL))
             {
                 var decoded = DecodeCamLogPayload(data);
-                if (decoded != null && decoded.HasAnySummary)
+                if (decoded != null && decoded.HasValidFrame)
                 {
                     return decoded.FormatCompactSummary();
                 }
@@ -3284,12 +3291,19 @@ namespace OpenBirdsOperation
             public long NirBytes { get; set; }
             public string LatestPairId { get; set; }
             public string PerImageCodes { get; set; }
+            public string RawText { get; set; }
+            public List<string> AllEntries { get; set; } = new List<string>();
             public bool HasAnySummary =>
                 BlurryCount + ClearCount + CloudyCount + OverexposedCount + UnderexposedCount + NirCount > 0 ||
                 !string.IsNullOrEmpty(LatestPairId) || !string.IsNullOrEmpty(PerImageCodes);
+            public bool HasValidFrame => HasAnySummary || !string.IsNullOrWhiteSpace(RawText);
 
             public string FormatCompactSummary()
             {
+                if (!HasAnySummary && !string.IsNullOrWhiteSpace(RawText))
+                {
+                    return $"CAM_LOG [TEXT: {RawText.Replace("\r", " ").Replace("\n", " | ")}]";
+                }
                 return $"CAM_LOG [b:{BlurryCount}/{BlurryBytes} c:{ClearCount}/{ClearBytes} d:{CloudyCount}/{CloudyBytes} " +
                        $"o:{OverexposedCount}/{OverexposedBytes} u:{UnderexposedCount}/{UnderexposedBytes} n:{NirCount}/{NirBytes} | " +
                        $"LatestID={LatestPairId ?? "?"} | Codes({PerImageCodes?.Length ?? 0})={PerImageCodes ?? ""}]";
@@ -3299,30 +3313,67 @@ namespace OpenBirdsOperation
             {
                 var sb = new StringBuilder();
                 sb.AppendLine("=== CAMERA LOG DECODED ===");
-                sb.AppendLine($"SOF (CA D8): {(HasSof ? "YES" : "NO")} | EOF (CA D9): {(HasEof ? "YES" : "NO")}");
-                sb.AppendLine($"  [b] Blurry RGB       : {BlurryCount} images ({BlurryBytes:N0} bytes)");
-                sb.AppendLine($"  [c] Clear RGB        : {ClearCount} images ({ClearBytes:N0} bytes)");
-                sb.AppendLine($"  [d] Cloudy RGB       : {CloudyCount} images ({CloudyBytes:N0} bytes)");
-                sb.AppendLine($"  [o] Overexposed RGB  : {OverexposedCount} images ({OverexposedBytes:N0} bytes)");
-                sb.AppendLine($"  [u] Underexposed RGB : {UnderexposedCount} images ({UnderexposedBytes:N0} bytes)");
-                sb.AppendLine($"  [n] NIR              : {NirCount} images ({NirBytes:N0} bytes)");
-                if (!string.IsNullOrEmpty(LatestPairId))
+                sb.AppendLine($"SOF (CA D8): {(HasSof ? "YES" : "NO")} | EOF (CA D9): {(HasEof ? "YES" : "NO")} | Frames: {Math.Max(1, AllEntries.Count)}");
+                if (HasAnySummary)
                 {
-                    sb.AppendLine($"Latest Captured Pair ID : {LatestPairId}");
-                }
-                if (!string.IsNullOrEmpty(PerImageCodes))
-                {
-                    sb.AppendLine($"Per-Image AI Class Codes ({PerImageCodes.Length} IDs): {PerImageCodes}");
-                    for (int i = 0; i < PerImageCodes.Length; i++)
+                    sb.AppendLine($"  [b] Blurry RGB       : {BlurryCount} images ({BlurryBytes:N0} bytes)");
+                    sb.AppendLine($"  [c] Clear RGB        : {ClearCount} images ({ClearBytes:N0} bytes)");
+                    sb.AppendLine($"  [d] Cloudy RGB       : {CloudyCount} images ({CloudyBytes:N0} bytes)");
+                    sb.AppendLine($"  [o] Overexposed RGB  : {OverexposedCount} images ({OverexposedBytes:N0} bytes)");
+                    sb.AppendLine($"  [u] Underexposed RGB : {UnderexposedCount} images ({UnderexposedBytes:N0} bytes)");
+                    sb.AppendLine($"  [n] NIR              : {NirCount} images ({NirBytes:N0} bytes)");
+                    if (!string.IsNullOrEmpty(LatestPairId))
                     {
-                        char ch = PerImageCodes[i];
-                        string desc = ch == 'b' ? "Blurry" : ch == 'c' ? "Clear" : ch == 'd' ? "Cloudy" :
-                                      ch == 'o' ? "Overexposed" : ch == 'u' ? "Underexposed" : ch == 'n' ? "NIR" : ch.ToString();
-                        sb.AppendLine($"  ID {i + 1:D4} : {ch} ({desc})");
+                        sb.AppendLine($"Latest Captured Pair ID : {LatestPairId}");
+                    }
+                    if (!string.IsNullOrEmpty(PerImageCodes))
+                    {
+                        sb.AppendLine($"Per-Image AI Class Codes ({PerImageCodes.Length} IDs): {PerImageCodes}");
+                        for (int i = 0; i < PerImageCodes.Length; i++)
+                        {
+                            char ch = PerImageCodes[i];
+                            string desc = ch == 'b' ? "Blurry" : ch == 'c' ? "Clear" : ch == 'd' ? "Cloudy" :
+                                          ch == 'o' ? "Overexposed" : ch == 'u' ? "Underexposed" : ch == 'n' ? "NIR" : ch.ToString();
+                            sb.AppendLine($"  ID {i + 1:D4} : {ch} ({desc})");
+                        }
+                    }
+                }
+                if (!string.IsNullOrWhiteSpace(RawText))
+                {
+                    sb.AppendLine();
+                    sb.AppendLine("--- Raw Log Text ---");
+                    sb.AppendLine(RawText);
+                }
+                if (AllEntries.Count > 1)
+                {
+                    sb.AppendLine();
+                    sb.AppendLine($"--- All Captured Log Entries ({AllEntries.Count}) ---");
+                    for (int idx = 0; idx < AllEntries.Count; idx++)
+                    {
+                        sb.AppendLine($"[Entry #{idx + 1}] {AllEntries[idx].Replace("\r", "").Replace("\n", " | ")}");
                     }
                 }
                 return sb.ToString();
             }
+        }
+
+        public static void WriteDecodedCamLogText(string path, DecodedCamLogInfo info, byte[] rawBytes)
+        {
+            if (info == null || string.IsNullOrWhiteSpace(path)) return;
+            try
+            {
+                var sb = new StringBuilder();
+                sb.AppendLine($"Timestamp (UTC): {DateTime.UtcNow:yyyy-MM-dd HH:mm:ss}");
+                sb.Append(info.FormatDetailedReport());
+                if (rawBytes != null && rawBytes.Length > 0)
+                {
+                    sb.AppendLine();
+                    sb.AppendLine($"--- Raw Hex ({rawBytes.Length} B) ---");
+                    sb.AppendLine(BytesToSpacedHex(rawBytes, 0, rawBytes.Length));
+                }
+                File.WriteAllText(path, sb.ToString(), Encoding.UTF8);
+            }
+            catch { }
         }
 
         public static DecodedCamLogInfo DecodeCamLogPayload(byte[] data)
@@ -3330,29 +3381,64 @@ namespace OpenBirdsOperation
             if (data == null || data.Length == 0) return null;
             var info = new DecodedCamLogInfo();
 
-            int startIdx = 0;
-            for (int i = 0; i + 1 < data.Length; i++)
+            // Collect all CA D8 ... CA D9 frames (supports multiple appended CAM_LOG entries)
+            var frameBounds = new List<Tuple<int, int, bool, bool>>();
+            int pos = 0;
+            while (pos + 1 < data.Length)
             {
-                if (data[i] == 0xCA && data[i + 1] == 0xD8)
+                int sof = -1;
+                for (int i = pos; i + 1 < data.Length; i++)
                 {
-                    info.HasSof = true;
-                    startIdx = i + 2;
-                    break;
+                    if (data[i] == 0xCA && data[i + 1] == 0xD8)
+                    {
+                        sof = i;
+                        break;
+                    }
                 }
+                if (sof < 0) break;
+
+                int bodyStart = sof + 2;
+                int eof = -1;
+                for (int i = bodyStart; i + 1 < data.Length; i++)
+                {
+                    if (data[i] == 0xCA && data[i + 1] == 0xD9)
+                    {
+                        eof = i;
+                        break;
+                    }
+                }
+                int bodyEnd = (eof >= 0) ? eof : data.Length;
+                frameBounds.Add(Tuple.Create(bodyStart, bodyEnd, true, eof >= 0));
+                if (eof < 0) break;
+                pos = eof + 2;
+                while (pos + 1 < data.Length && data[pos] == 0xCA && data[pos + 1] == 0xD9) pos += 2;
             }
 
-            int endIdx = data.Length;
-            for (int i = startIdx; i + 1 < data.Length; i++)
+            if (frameBounds.Count == 0)
             {
-                if (data[i] == 0xCA && data[i + 1] == 0xD9)
+                frameBounds.Add(Tuple.Create(0, data.Length, false, false));
+            }
+
+            int startIdx = frameBounds[frameBounds.Count - 1].Item1;
+            int endIdx   = frameBounds[frameBounds.Count - 1].Item2;
+
+            foreach (var fb in frameBounds)
+            {
+                if (fb.Item3) info.HasSof = true;
+                if (fb.Item4) info.HasEof = true;
+                if (fb.Item2 > fb.Item1)
                 {
-                    info.HasEof = true;
-                    endIdx = i;
-                    break;
+                    string entryTxt = Encoding.ASCII.GetString(data, fb.Item1, fb.Item2 - fb.Item1).Trim('\0', '\r', '\n', ' ');
+                    if (!string.IsNullOrWhiteSpace(entryTxt))
+                    {
+                        info.AllEntries.Add(entryTxt);
+                    }
                 }
             }
 
             if (endIdx <= startIdx) return info;
+
+            info.RawText = Encoding.ASCII.GetString(data, startIdx, endIdx - startIdx).Trim('\0', '\r', '\n', ' ');
 
             // Split at 0x0A ('\n') if present: line 1 = b:..c:..d:..o:..u:..n:.., line 2 = <latestPairId><perImageCodes>
             int nlIdx = -1;
