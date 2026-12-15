@@ -2790,9 +2790,14 @@ static bool is_camera_mission_cmd(const uint8_t *cmd13)
 
 static size_t camera_capture_for_cmd(const uint8_t *cmd13)
 {
+  const uint8_t cb = 0xCBU;
+
   if (cmd13 != NULL && cmd13[1] == 0x09U)
     {
       const uint8_t ce = 0xCEU;
+      printf("[OBC] Camera VGA mission -> fetching logs first (0xCB)\n");
+      (void)camera_lpuart1_op(&cb, 1, true, false);
+      usleep(500000);
       printf("[OBC] Camera VGA mission -> sending 0xCE\n");
       return camera_lpuart1_op(&ce, 1, true, true);
     }
@@ -2806,7 +2811,6 @@ static size_t camera_capture_for_cmd(const uint8_t *cmd13)
   if (cmd13 != NULL && cmd13[1] == CMD_TYPE_CAMERA &&
       cmd13[2] == 0x1DU && cmd13[3] == 0xD3U && cmd13[4] == 0xF2U)
     {
-      const uint8_t cb = 0xCBU;
       printf("[OBC] Camera fetch logs -> sending 0xCB\n");
       return camera_lpuart1_op(&cb, 1, true, false);
     }
@@ -2822,6 +2826,9 @@ static size_t camera_capture_for_cmd(const uint8_t *cmd13)
     }
 
   const uint8_t ca = 0xCAU;
+  printf("[OBC] Camera QVGA mission -> fetching logs first (0xCB)\n");
+  (void)camera_lpuart1_op(&cb, 1, true, false);
+  usleep(500000);
   printf("[OBC] Camera QVGA mission -> sending 0xCA\n");
   return camera_lpuart1_op(&ca, 1, true, true);
 }
