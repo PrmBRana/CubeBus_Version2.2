@@ -3687,16 +3687,34 @@ void obc_ant_deploy_boot_check(void)
   printf("  Deploy Attempts          : %lu / %lu\n",
          (unsigned long)g_sat_flags.ant_deploy_count,
          (unsigned long)ANT_DEPLOY_MAX_ATTEMPTS);
+  bool is_24h_reset = ((g_sat_flags.status_flags & SAT_STATUS_GLOBAL_RST_24H) != 0UL);
+  g_sat_flags.status_flags &= ~SAT_STATUS_GLOBAL_RST_24H;
   g_sat_flags.boot_count++;
   g_sat_flags.status_flags |= (SAT_STATUS_BOOT_OK | SAT_STATUS_WDT_PB8_HIGH);
 
-  /* 3. If flag is already 1 -> save updated boot_count (and heal any missing copy)
-   *    before booting CPU2, then start satellite immediately */
-  if (int_flag || ext_flag)
+  /* 3. Skip 30:00 hold & burn if:
+   *    (a) ANT_FLAG is already 1 (or all 3 attempts completed), OR
+   *    (b) Attempt 1/3 (or 2/3) already ran and this reboot was NOT the 24h Global Reset.
+   *        Next deploy attempt waits for the 24h PA11 Global Reset (SAT_STATUS_GLOBAL_RST_24H). */
+  if (int_flag || ext_flag || g_sat_flags.ant_deploy_count >= ANT_DEPLOY_MAX_ATTEMPTS)
     {
+      g_sat_flags.status_flags |= SAT_STATUS_ANT_DEPLOYED;
       sat_lifetime_flags_save_both();
       g_sat_flags_boot_initialized = true;
       printf("  Decision : FLAG = 1 (Already Deployed)\n");
+      printf("  Action   : Skip 30:00 wait & burner -> Start M0+ and M4 NOW\n");
+      printf("=======================================================\n\n");
+      fflush(stdout);
+      return;
+    }
+
+  if (g_sat_flags.ant_deploy_count > 0UL && !is_24h_reset)
+    {
+      sat_lifetime_flags_save_both();
+      g_sat_flags_boot_initialized = true;
+      printf("  Decision : Attempt %lu/%lu done (NOT 24h reset -> waiting 24h gap)\n",
+             (unsigned long)g_sat_flags.ant_deploy_count,
+             (unsigned long)ANT_DEPLOY_MAX_ATTEMPTS);
       printf("  Action   : Skip 30:00 wait & burner -> Start M0+ and M4 NOW\n");
       printf("=======================================================\n\n");
       fflush(stdout);
@@ -4360,6 +4378,13 @@ static void erase_all_flash_partitions(uint8_t mode)
             }
         }
       seek_ptr_reset_ram();
+      /* Also reset ANT_FLAG & deploy count in BOTH flashes so power OFF->ON
+       * after ERASE ALL starts cleanly from Antenna Deployment Attempt 1/3. */
+      g_sat_flags.status_flags &= ~(SAT_STATUS_ANT_DEPLOYED | SAT_STATUS_GLOBAL_RST_24H);
+      g_sat_flags.ant_deploy_count = 0UL;
+      sat_lifetime_flags_save_both();
+      obc_ant_push_beacon2_flag();
+      printf("[OBC_MAIN] [ERASE ALL] Reset ANT_FLAG=0 & deploy_count=0 (WL55 P99 + Micron)\n");
     }
 
   printf("[OBC_MAIN] [ERASE ALL] FM-1 flash erase complete!\n");
@@ -4829,8 +4854,8 @@ static const struct flash_part_desc_s *find_fm1_erase_partition(uint8_t d_byte, 
       switch (f_byte)
         {
           case 0xF1U: dev = "/dev/cam_log";  break; /* CAM-LOG */
-          case 0xF5U: dev = "/dev/cam_nir";  break; /* CAM-NIR */
-          case 0xF6U: dev = "/dev/cam_rgb";  break; /* CAM-RGB */
+          case 0xF5U: dev = "/dev/cam_rgb";  break; /* CAM-RGB (matches 1D D2 F5) */
+          case 0xF6U: dev = "/dev/cam_nir";  break; /* CAM-NIR (matches 1D D2 F6) */
           case 0xF7U: dev = "/dev/epdm";     break; /* EPDM */
           case 0xF8U: dev = "/dev/adcs";     break; /* ADCS */
           case 0xF9U: dev = "/dev/adcs_mtq"; break; /* ADCS-MTQ */
@@ -5874,6 +5899,22 @@ static void process_ground_commands(void)
             SHARED_FLASH_REQ->seq = 0;
             ipcc_m4_send(IPCC_CH_COMMAND);
             return;
+          }
+
+        /* Any valid ground command proves antenna is deployed and uplink works:
+         * auto-set ANT_FLAG=1 (skip for RESET ANTENNA FLAG and ERASE ALL). */
+        bool is_ant_reset_cmd = (rx_cmd.cmd[1] == CMD_TYPE_HK &&
+                                 rx_cmd.cmd[2] == 0xDEU &&
+                                 rx_cmd.cmd[3] == 0xEFU &&
+                                 rx_cmd.cmd[4] == 0xABU);
+        bool is_erase_all_cmd = (rx_cmd.cmd[1] == CMD_TYPE_HK &&
+                                 ((rx_cmd.cmd[2] == 0x1EU && rx_cmd.cmd[3] == 0xD2U && rx_cmd.cmd[4] == 0xFCU) ||
+                                  (rx_cmd.cmd[2] == 0xFFU && rx_cmd.cmd[3] == 0xBEU && rx_cmd.cmd[4] == 0xAAU)));
+        if (!is_ant_reset_cmd && !is_erase_all_cmd &&
+            ((g_sat_flags.status_flags & SAT_STATUS_ANT_DEPLOYED) == 0UL))
+          {
+            printf("[OBC_MAIN] [DEPLOY] Valid ground command received -> auto-setting ANT_FLAG=1 (stop 24h retries)\n");
+            obc_ant_set_flag_both(true);
           }
 
         uint32_t cmd_addr = ((uint32_t)rx_cmd.cmd[7]  << 24) |
