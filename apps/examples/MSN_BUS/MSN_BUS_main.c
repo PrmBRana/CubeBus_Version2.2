@@ -1527,10 +1527,21 @@ static void ADCS_ReadSample(int16_t *gx100, int16_t *gy100, int16_t *gz100,
 #define STM32_TIM3_EGR      (*(volatile uint32_t *)0x40000414u)
 #define STM32_TIM3_CCMR2    (*(volatile uint32_t *)0x4000041Cu)
 #define STM32_TIM3_CCER     (*(volatile uint32_t *)0x40000420u)
+#define STM32_TIM3_CNT      (*(volatile uint32_t *)0x40000424u)
 #define STM32_TIM3_PSC      (*(volatile uint32_t *)0x40000428u)
 #define STM32_TIM3_ARR      (*(volatile uint32_t *)0x4000042Cu)
 #define STM32_TIM3_CCR3     (*(volatile uint32_t *)0x4000043Cu)
 #define STM32_TIM3_CCR4     (*(volatile uint32_t *)0x40000440u)
+
+#define ADCS_TIM3_ON_TICKS      1600u  /* 1600 * 0.5 ms = 800.0 ms ON  (80%) */
+#define ADCS_TIM3_SETTLE_TICKS  1840u  /* 1600 + 240 (120 ms coil decay)     */
+#define ADCS_MAX_SAMPLES        300u
+#define ADCS_PKT_SIZE           24u
+
+static uint8_t  g_adcs_ram_buf[ADCS_MAX_SAMPLES * ADCS_PKT_SIZE];
+static uint32_t g_adcs_ram_len = 0u;
+static bool     g_mtq1_next_pd11 = false;
+static bool     g_mtq1_next_pd10 = false;
 
 #define BDOT_KP             5000.0f  /* A*m^2 per (T/s) */
 #define BDOT_MAX_MOMENT     0.2f
@@ -1597,6 +1608,8 @@ static void ADCS_MTQ_Set(bool enable, uint8_t d1_pct, uint8_t d2_pct, float w1, 
       g_mtq2_duty = 0u;
       g_mtq1_sign = 0;
       g_mtq2_sign = 0;
+      g_mtq1_next_pd11 = false;
+      g_mtq1_next_pd10 = false;
       stm32_gpiowrite(GPIO_MTQ1_PD11, false);
       stm32_gpiowrite(GPIO_MTQ1_PD10, false);
       STM32_TIM3_CCR3 = 0u;
@@ -1612,23 +1625,23 @@ static void ADCS_MTQ_Set(bool enable, uint8_t d1_pct, uint8_t d2_pct, float w1, 
   g_mtq1_duty = d1_pct;
   g_mtq2_duty = d2_pct;
 
-  /* MTQ1 (IC4): PWM1_IN1 = PD11, PWM1_IN2 = PD10 (1 Hz: 800 ms ON / 200 ms OFF) */
+  /* Stage MTQ1 (PD11/PD10) and preload MTQ2 (TIM3 CH3/CH4) for exact 1.000 Hz
+   * (800.0 ms ON / 200.0 ms OFF). Because TIM3 OC3PE/OC4PE preload is enabled,
+   * PC8/PC9 latch atomically at TIM3_CNT wrap 1999 -> 0 without any glitch. */
   if (d1_pct > 0u)
     {
       g_mtq1_sign = (w1 >= 0.0f) ? 1 : -1;
-      stm32_gpiowrite(GPIO_MTQ1_PD11, w1 >= 0.0f);
-      stm32_gpiowrite(GPIO_MTQ1_PD10, w1 < 0.0f);
+      g_mtq1_next_pd11 = (w1 >= 0.0f);
+      g_mtq1_next_pd10 = (w1 < 0.0f);
     }
   else
     {
       g_mtq1_sign = 0;
-      stm32_gpiowrite(GPIO_MTQ1_PD11, false);
-      stm32_gpiowrite(GPIO_MTQ1_PD10, false);
+      g_mtq1_next_pd11 = false;
+      g_mtq1_next_pd10 = false;
     }
 
-  /* MTQ2 (IC5): PWM2_IN1 = PC8 (TIM3_CH3), PWM2_IN2 = PC9 (TIM3_CH4)
-   * Hardware TIM3 1.000 Hz PWM: 1600 ticks * 0.5 ms = 800 ms ON, 200 ms OFF */
-  uint32_t ccr_2 = (d2_pct > 0u) ? (ADCS_MTQ_ON_MS * 2u) : 0u; /* 1600 = 800 ms */
+  uint32_t ccr_2 = (d2_pct > 0u) ? ADCS_TIM3_ON_TICKS : 0u; /* 1600 = 800.0 ms */
   if (d2_pct == 0u)
     {
       g_mtq2_sign = 0;
@@ -1647,7 +1660,24 @@ static void ADCS_MTQ_Set(bool enable, uint8_t d1_pct, uint8_t d2_pct, float w1, 
       STM32_TIM3_CCR3 = 0u;
       STM32_TIM3_CCR4 = ccr_2;
     }
-  STM32_TIM3_EGR = 1u; /* Reset TIM3_CNT=0 & latch CCR immediately for exact 800ms ON / 200ms OFF */
+}
+
+static void ADCS_MTQ_StageNextCycle(bool enable, uint8_t d1_pct, uint8_t d2_pct, float w1, float w2)
+{
+  if (!enable)
+    {
+      g_mtq_active = false;
+      g_mtq1_duty = 0u;
+      g_mtq2_duty = 0u;
+      g_mtq1_sign = 0;
+      g_mtq2_sign = 0;
+      g_mtq1_next_pd11 = false;
+      g_mtq1_next_pd10 = false;
+      STM32_TIM3_CCR3 = 0u;
+      STM32_TIM3_CCR4 = 0u;
+      return;
+    }
+  ADCS_MTQ_Set(true, d1_pct, d2_pct, w1, w2);
 }
 
 static void ADCS_EKF_Init(struct adcs_ekf_s *ekf)
@@ -1693,7 +1723,7 @@ static void ADCS_EKF_Predict_Bdot(int16_t gx100, int16_t gy100, int16_t gz100,
   bool active = (fabsf(wx) > BDOT_ERR_THRESH ||
                  fabsf(wy) > BDOT_ERR_THRESH ||
                  fabsf(wz) > BDOT_ERR_THRESH);
-  ADCS_MTQ_Set(active, (uint8_t)dy, (uint8_t)dz, wy, wz);
+  ADCS_MTQ_StageNextCycle(active, (uint8_t)dy, (uint8_t)dz, wy, wz);
 }
 
 static void ADCS_FormatC100_32(char *buf, size_t len, int32_t val100)
