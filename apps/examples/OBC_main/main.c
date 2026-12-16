@@ -3290,6 +3290,53 @@ static bool sat_flags_write_internal(const struct sat_lifetime_flags_s *in)
   return ok;
 }
 
+static bool sat_flags_erase_internal_page(void)
+{
+  irqstate_t flags = enter_critical_section();
+
+  uint32_t guard = 200000UL;
+  while (((WL55_FLASH_SR & (WL55_FLASH_SR_BSY | WL55_FLASH_SR_CFGBSY |
+                            WL55_FLASH_SR_PESD)) != 0UL) && (guard-- > 0UL))
+    {
+    }
+
+  WL55_FLASH_SR = WL55_FLASH_SR_ERR_MASK | WL55_FLASH_SR_EOP;
+
+  if (WL55_FLASH_CR & WL55_FLASH_CR_LOCK)
+    {
+      WL55_FLASH_KEYR = 0x45670123UL;
+      WL55_FLASH_KEYR = 0xCDEF89ABUL;
+    }
+
+  WL55_FLASH_CR = (WL55_FLASH_CR & ~(WL55_FLASH_CR_PG | WL55_FLASH_CR_MER |
+                                     WL55_FLASH_CR_PNB_MASK)) |
+                  WL55_FLASH_CR_PER |
+                  (WL55_INT_FLAGS_PAGE << WL55_FLASH_CR_PNB_SHIFT);
+  WL55_FLASH_CR |= WL55_FLASH_CR_START;
+
+  guard = 500000UL;
+  while (((WL55_FLASH_SR & (WL55_FLASH_SR_BSY | WL55_FLASH_SR_CFGBSY)) != 0UL) &&
+         (guard-- > 0UL))
+    {
+    }
+
+  WL55_FLASH_CR &= ~(WL55_FLASH_CR_PER | WL55_FLASH_CR_PNB_MASK);
+  bool ok = ((WL55_FLASH_SR & WL55_FLASH_SR_ERR_MASK) == 0UL);
+  WL55_FLASH_SR = WL55_FLASH_SR_ERR_MASK | WL55_FLASH_SR_EOP;
+
+  uint32_t acr = WL55_FLASH_ACR;
+  WL55_FLASH_ACR = acr & ~(WL55_FLASH_ACR_ICEN | WL55_FLASH_ACR_DCEN);
+  WL55_FLASH_ACR = (acr & ~(WL55_FLASH_ACR_ICEN | WL55_FLASH_ACR_DCEN)) |
+                   WL55_FLASH_ACR_ICRST | WL55_FLASH_ACR_DCRST;
+  WL55_FLASH_ACR = acr;
+  __asm__ volatile ("dsb\n\tisb" ::: "memory");
+
+  WL55_FLASH_CR |= WL55_FLASH_CR_LOCK;
+  leave_critical_section(flags);
+
+  return ok;
+}
+
 static bool sat_flags_read_external(struct sat_lifetime_flags_s *out)
 {
   bool ok = false;
@@ -5906,7 +5953,7 @@ static void process_ground_commands(void)
         bool is_ant_reset_cmd = (rx_cmd.cmd[1] == CMD_TYPE_HK &&
                                  rx_cmd.cmd[2] == 0xDEU &&
                                  rx_cmd.cmd[3] == 0xEFU &&
-                                 rx_cmd.cmd[4] == 0xABU);
+                                 (rx_cmd.cmd[4] == 0xAAU || rx_cmd.cmd[4] == 0xABU));
         bool is_erase_all_cmd = (rx_cmd.cmd[1] == CMD_TYPE_HK &&
                                  ((rx_cmd.cmd[2] == 0x1EU && rx_cmd.cmd[3] == 0xD2U && rx_cmd.cmd[4] == 0xFCU) ||
                                   (rx_cmd.cmd[2] == 0xFFU && rx_cmd.cmd[3] == 0xBEU && rx_cmd.cmd[4] == 0xAAU)));
@@ -6148,23 +6195,31 @@ static void process_ground_commands(void)
             uint32_t up = ant_uptime_sec();
             if (rx_cmd.cmd[4] == 0xAA)
               {
-                printf("\n[T+%02lu:%02lu] [CMD] ANTENNA DEPLOYMENT (53 01 DE EF AA)\n",
+                printf("\n[T+%02lu:%02lu] [CMD] ANTENNA DEPLOYMENT + FACTORY RESET (53 01 DE EF AA)\n",
                        (unsigned long)(up / 60UL), (unsigned long)(up % 60UL));
-                printf("  Action : Set ANT_FLAG=0 -> Send ACK -> Reboot -> Stop all 30:00 -> Burn 10s\n");
-                obc_ant_set_flag_both(false);
+                printf("  Action : Erase ALL FM-1 External Flash + WL55 P99 Internal Flash + Reset all flags -> ACK -> Reboot -> Fresh 30:00 hold + 3x8s burn\n");
+                fflush(stdout);
+                /* 1. Format all 13 External Flash (FM-1) partitions */
+                erase_all_flash_partitions(0xAA);
+                /* 2. Re-format Imp_Flags so Micron flags partition is completely empty */
+                forceformat_partition_with_retry(IMP_FLAGS_DEV, IMP_FLAGS_MNT);
+                /* 3. Clear all flags/counters in RAM (boot, resets, lifetime_days, deploy_count, ANT_FLAG) */
+                memset(&g_sat_flags, 0, sizeof(g_sat_flags));
+                obc_ant_push_beacon2_flag();
+                /* 4. Send ACK to M0+ and wait ~1.8 s for M0+ to finish transmitting ACK */
                 SHARED_FLASH_REQ->seq = 1;
                 ipcc_m4_send(IPCC_CH_COMMAND);
                 fflush(stdout);
-                /* Allow M0+ to finish transmitting ACK Completed (~1.1 s), then reset
-                 * both M4 & M0+ so obc_ant_deploy_boot_check() stops all for 30 min
-                 * and fires PA8 (EN_UNREG) + PA15 (BURNER_SIGNAL) for 10 s. */
                 for (int w = 0; w < 18; w++)
                   {
                     usleep(100000);
                   }
+                /* 5. Erase Internal Flash Page 99 (WL55 P99) so boot starts 100% brand-new */
+                bool p99_ok = sat_flags_erase_internal_page();
                 up = ant_uptime_sec();
-                printf("[T+%02lu:%02lu] [CMD] Rebooting M4 & M0+ now into 30:00 silent hold...\n",
-                       (unsigned long)(up / 60UL), (unsigned long)(up % 60UL));
+                printf("[T+%02lu:%02lu] [CMD] Internal Flash WL55 P99 erase=%s | Rebooting M4 & M0+ now into fresh Attempt 1/3 (30:00 hold)...\n",
+                       (unsigned long)(up / 60UL), (unsigned long)(up % 60UL),
+                       p99_ok ? "OK" : "FAIL");
                 fflush(stdout);
                 up_systemreset();
               }
