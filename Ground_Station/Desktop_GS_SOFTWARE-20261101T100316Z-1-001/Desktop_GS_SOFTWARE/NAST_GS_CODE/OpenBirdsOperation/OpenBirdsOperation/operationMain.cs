@@ -2006,7 +2006,7 @@ namespace OpenBirdsOperation
             }
             else if (TncPort != null && TncPort.IsOpen)
             {
-                TncPort.WriteLine(message);
+                TncPort.WriteLine("DPM " + message);
                 sessionExcelLogger.RecordLinkEvent("DPM_TX", message);
             }
         }

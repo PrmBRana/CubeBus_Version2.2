@@ -1496,6 +1496,17 @@ void GS_Handle_Command_Line(const char *p)
             uart2_printf("!!! [BLOCKED] Payload of %u bytes is NOT a valid Telecommand. Communication is restricted to valid Telecommands (starting with 0x53) only!\r\n", hlen);
         }
     }
+    /* Digipeater plain-text ASCII uplink: "DPM <message>" (up to 128 bytes) */
+    else if (strncmp(u, "DPM ", 4) == 0) {
+        const char *msg = p + 4;
+        while (*msg == ' ') msg++;
+        uint16_t mlen = (uint16_t)strlen(msg);
+        if (mlen > 128U) mlen = 128U;
+        if (mlen > 0U) {
+            uart2_printf(">>> [DPM TX] %uB: \"%s\"\r\n", mlen, msg);
+            GS_Send_Burst_Packet((const uint8_t *)msg, mlen, GS_SEND_COUNT);
+        }
+    }
     /* Check for direct hex telecommand string without 'HEX ' prefix, e.g. "53 04 CC 5E BE..." */
     else {
         const char *hs = u;
@@ -1518,7 +1529,7 @@ void GS_Handle_Command_Line(const char *p)
             uart2_printf(">>> [UPLINK] Transmitting %u-byte Telecommand (0x%02X)\r\n", hlen, s_hex_buf[0]);
             GS_Send_Burst_Packet(s_hex_buf, hlen, GS_SEND_COUNT);
         } else {
-            uart2_printf("!!! [BLOCKED] \"%s\" is not a valid Telecommand. AX.25 G3RUH communication strictly allows only valid Telecommands (13B starting with 0x53)!\r\n", p);
+            uart2_printf("!!! [BLOCKED] \"%s\" invalid TC\r\n", p);
         }
     }
 }
