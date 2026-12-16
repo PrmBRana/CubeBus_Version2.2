@@ -1845,11 +1845,21 @@ static void ADCS_StartMission(bool mtq_mode)
                gyro_id, mag_id);
 
   static const uint8_t adcs_hdr[4] = { 'A', 'D', 'C', 'S' };
-  msn_backup_open(msn_find_fm2_part(0xD4u, mtq_mode ? 0xFCu : 0xF8u), true);
-  msn_backup_write(adcs_hdr, 4u);
+  g_adcs_ram_len = 0u;
   uart_write_all(g_fd_uart7, adcs_hdr, 4u, CAM_UART_TIMEOUT);
 
-  ADCS_MTQ_Set(false, 0u, 0u, 0.0f, 0.0f);
+  /* Keep PB3 (EN_5V) ON for the mission; start TIM3 at start of 200 ms OFF window
+   * (CNT = 1600) so the first sample reads cleanly and MTQs rise at exact CNT = 0. */
+  stm32_gpiowrite(GPIO_MTQ1_PD11, false);
+  stm32_gpiowrite(GPIO_MTQ1_PD10, false);
+  g_mtq1_next_pd11 = false;
+  g_mtq1_next_pd10 = false;
+  STM32_TIM3_CCR3 = 0u;
+  STM32_TIM3_CCR4 = 0u;
+  STM32_TIM3_EGR  = 1u;
+  STM32_TIM3_CNT  = ADCS_TIM3_ON_TICKS;
+  stm32_gpiowrite(GPIO_MTQ_EN_5V, true);
+
   adcs_debug_only     = 0;
   adcs_msn_active     = 1;
   adcs_sample_count   = 0;
@@ -1874,34 +1884,46 @@ int msn_bus_adcs_debug_run(void)
   uint8_t mag_id = 0;
   ADCS_HwInit(&gyro_id, &mag_id);
 
-  Debug_Printf("[ADCS] Debug read started (1 min @ 1 Hz, 80%% MTQ ON / 20%% OFF, display only - not stored) | Gyro=0x%02X | Mag=0x%02X\r\n",
+  Debug_Printf("[ADCS] Debug read started (1 min @ 1.000 Hz, 800 ms ON / 200 ms OFF, display only) | Gyro=0x%02X | Mag=0x%02X\r\n",
                gyro_id, mag_id);
+
+  stm32_gpiowrite(GPIO_MTQ1_PD11, false);
+  stm32_gpiowrite(GPIO_MTQ1_PD10, false);
+  STM32_TIM3_CCR3 = 0u;
+  STM32_TIM3_CCR4 = 0u;
+  STM32_TIM3_EGR  = 1u;
+  STM32_TIM3_CNT  = ADCS_TIM3_ON_TICKS;
+  stm32_gpiowrite(GPIO_MTQ_EN_5V, true);
 
   for (uint16_t sample = 1; sample <= ADCS_DURATION_SAMPLES; sample++)
     {
-      uint32_t t0 = get_tick_ms();
       int16_t gx, gy, gz, mx, my, mz;
 
-      /* 20% OFF window (200 ms): coils off, decay settle, clean sensor read */
-      ADCS_MTQ_Set(false, 0u, 0u, 0.0f, 0.0f);
-      usleep(ADCS_MTQ_SETTLE_MS * 1000u);
-      ADCS_ReadSample(&gx, &gy, &gz, &mx, &my, &mz);
-
-      uint32_t elapsed_off = (uint32_t)(get_tick_ms() - t0);
-      if (elapsed_off < ADCS_MTQ_OFF_MS)
+      /* Wait for 120 ms coil decay inside 200 ms OFF window (CNT = 1600..1839) */
+      while (STM32_TIM3_CNT >= ADCS_TIM3_ON_TICKS && STM32_TIM3_CNT < ADCS_TIM3_SETTLE_TICKS)
         {
-          usleep((useconds_t)(ADCS_MTQ_OFF_MS - elapsed_off) * 1000u);
+          usleep(1000u);
         }
 
-      /* 80% ON window (800 ms): energize MTQ via B-dot control */
+      ADCS_ReadSample(&gx, &gy, &gz, &mx, &my, &mz);
       ADCS_EKF_Predict_Bdot(gx, gy, gz, mx, my, mz);
+
+      /* Wait for exact hardware TIM3 wrap 1999 -> 0 (start of 800.0 ms ON window) */
+      while (STM32_TIM3_CNT >= ADCS_TIM3_ON_TICKS)
+        {
+        }
+      stm32_gpiowrite(GPIO_MTQ1_PD11, g_mtq1_next_pd11);
+      stm32_gpiowrite(GPIO_MTQ1_PD10, g_mtq1_next_pd10);
+
       ADCS_LogSample(sample, gx, gy, gz, mx, my, mz);
 
-      uint32_t elapsed_total = (uint32_t)(get_tick_ms() - t0);
-      if (elapsed_total < ADCS_SAMPLE_INTERVAL_MS)
+      /* Hold ON until exact 800.0 ms (TIM3_CNT reaches 1600) */
+      while (STM32_TIM3_CNT < ADCS_TIM3_ON_TICKS)
         {
-          usleep((useconds_t)(ADCS_SAMPLE_INTERVAL_MS - elapsed_total) * 1000u);
+          usleep(1000u);
         }
+      stm32_gpiowrite(GPIO_MTQ1_PD11, false);
+      stm32_gpiowrite(GPIO_MTQ1_PD10, false);
     }
 
   ADCS_MTQ_Set(false, 0u, 0u, 0.0f, 0.0f);
@@ -1919,24 +1941,18 @@ static void ADCS_Service(void)
       return;
     }
 
-  uint32_t now = get_tick_ms();
+  uint32_t cnt = STM32_TIM3_CNT;
 
   if (adcs_mtq_off_phase == 1u)
     {
-      /* 20% OFF window (200 ms): wait for coil settle, then read Gyro + Mag cleanly */
-      if ((uint32_t)(now - adcs_phase_start_ms) < ADCS_MTQ_SETTLE_MS)
+      /* 20% OFF window (200.0 ms, CNT = 1600..1999): wait 120 ms coil decay */
+      if (cnt >= ADCS_TIM3_ON_TICKS && cnt < ADCS_TIM3_SETTLE_TICKS)
         {
           return;
         }
 
       int16_t gx, gy, gz, mx, my, mz;
       ADCS_ReadSample(&gx, &gy, &gz, &mx, &my, &mz);
-
-      uint32_t elapsed_off = (uint32_t)(get_tick_ms() - adcs_phase_start_ms);
-      if (elapsed_off < ADCS_MTQ_OFF_MS)
-        {
-          usleep((useconds_t)(ADCS_MTQ_OFF_MS - elapsed_off) * 1000u);
-        }
 
       adcs_sample_count++;
       if (g_adcs_mtq_mode)
@@ -1945,19 +1961,19 @@ static void ADCS_Service(void)
         }
       else
         {
-          g_mtq1_sign = 0u;
-          g_mtq2_sign = 0u;
-          g_mtq1_duty = 0u;
-          g_mtq2_duty = 0u;
-          ADCS_MTQ_Set(false, 0u, 0u, 0.0f, 0.0f);
+          ADCS_MTQ_StageNextCycle(false, 0u, 0u, 0.0f, 0.0f);
         }
 
-      /* Start the 800 ms ON timer immediately when MTQ turns ON so UART/Flash/log
-       * I/O does not stretch the 1.000 Hz (800 ms ON / 200 ms OFF) period. */
-      adcs_mtq_off_phase  = 0u;
-      adcs_phase_start_ms = get_tick_ms();
+      /* Wait for exact hardware TIM3 wrap 1999 -> 0 so MTQ1 (PD11/PD10) and
+       * MTQ2 (PC8/PC9 TIM3 preload) both turn ON together at exact t = 0.0 ms. */
+      while (STM32_TIM3_CNT >= ADCS_TIM3_ON_TICKS)
+        {
+        }
+      stm32_gpiowrite(GPIO_MTQ1_PD11, g_mtq1_next_pd11);
+      stm32_gpiowrite(GPIO_MTQ1_PD10, g_mtq1_next_pd10);
+      adcs_mtq_off_phase = 0u;
 
-      uint8_t pkt[24];
+      uint8_t pkt[ADCS_PKT_SIZE];
       int32_t mtq1_ut100 = ADCS_CalcMtqUt100(g_mtq1_sign, g_mtq1_duty);
       int32_t mtq2_ut100 = ADCS_CalcMtqUt100(g_mtq2_sign, g_mtq2_duty);
       pkt[0]  = (uint8_t)(adcs_sample_count >> 8);
@@ -1979,27 +1995,43 @@ static void ADCS_Service(void)
       pkt[22] = g_mtq1_duty;
       pkt[23] = g_mtq2_duty;
 
-      if (uart_write_all(g_fd_uart7, pkt, sizeof(pkt), CAM_UART_TIMEOUT) == 0)
+      if (uart_write_all(g_fd_uart7, pkt, sizeof(pkt), 50u) == 0)
         {
           adcs_sent_bytes += sizeof(pkt);
         }
-      msn_backup_write(pkt, sizeof(pkt));
+      /* Buffer backup in RAM so SPI3 LittleFS never stalls the 1.000 Hz MTQ loop */
+      if (g_adcs_ram_len + sizeof(pkt) <= sizeof(g_adcs_ram_buf))
+        {
+          memcpy(&g_adcs_ram_buf[g_adcs_ram_len], pkt, sizeof(pkt));
+          g_adcs_ram_len += sizeof(pkt);
+        }
 
       ADCS_LogSample(adcs_sample_count, gx, gy, gz, mx, my, mz);
       return;
     }
 
-  /* 80% ON window (800 ms): keep MTQ energized, then turn OFF */
-  if ((uint32_t)(now - adcs_phase_start_ms) < ADCS_MTQ_ON_MS)
+  /* 80% ON window (800.0 ms, CNT = 0..1599): TIM3 drops PC8/PC9 automatically at 1600 */
+  if (cnt < ADCS_TIM3_ON_TICKS)
     {
       return;
     }
 
-  ADCS_MTQ_Set(false, 0u, 0u, 0.0f, 0.0f);
+  /* Turn MTQ1 (PD11/PD10) OFF at exact 800.0 ms (TIM3 already dropped MTQ2) */
+  stm32_gpiowrite(GPIO_MTQ1_PD11, false);
+  stm32_gpiowrite(GPIO_MTQ1_PD10, false);
 
   if (adcs_sample_count >= g_adcs_target_samples)
     {
+      ADCS_MTQ_Set(false, 0u, 0u, 0.0f, 0.0f);
       uart_write_all(g_fd_uart7, k_msn_eoi5, sizeof(k_msn_eoi5), CAM_UART_TIMEOUT);
+      /* Flush buffered ADCS backup to SPI3 LittleFS once cleanly after MTQs are OFF */
+      static const uint8_t adcs_hdr[4] = { 'A', 'D', 'C', 'S' };
+      msn_backup_open(msn_find_fm2_part(0xD4u, g_adcs_mtq_mode ? 0xFCu : 0xF8u), true);
+      msn_backup_write(adcs_hdr, 4u);
+      if (g_adcs_ram_len > 0u)
+        {
+          msn_backup_write(g_adcs_ram_buf, g_adcs_ram_len);
+        }
       msn_backup_write(k_msn_eoi5, 2u);
       msn_backup_close();
       adcs_sent_bytes += sizeof(k_msn_eoi5);
@@ -2012,8 +2044,7 @@ static void ADCS_Service(void)
     }
   else
     {
-      adcs_mtq_off_phase  = 1u;
-      adcs_phase_start_ms = now;
+      adcs_mtq_off_phase = 1u;
     }
 }
 
