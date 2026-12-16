@@ -1571,11 +1571,15 @@ static void ADCS_MTQ_Init(void)
   stm32_configgpio(GPIO_MTQ2_PC8_PWM);
   stm32_configgpio(GPIO_MTQ2_PC9_PWM);
 
-  /* Enable TIM3 clock (APB1ENR bit 1) and configure CH3(PC8)/CH4(PC9) PWM */
+  /* Enable TIM3 clock (APB1ENR bit 1) and configure CH3(PC8)/CH4(PC9) PWM:
+   * TIM3CLK = 84 MHz (2 * PCLK1 @ 42 MHz on STM32F427)
+   * PSC = 41999 -> 84 MHz / 42000 = 2000 Hz (0.5 ms per tick)
+   * ARR = 1999  -> 2000 Hz / 2000 = 1.000 Hz (1000 ms period)
+   * CCR = 1600  -> 800 ms ON / 200 ms OFF (80% duty cycle) */
   STM32_RCC_APB1ENR |= (1u << 1);
   STM32_TIM3_CR1   = 0u;
-  STM32_TIM3_PSC   = 599u;    /* ~100-150 kHz tick */
-  STM32_TIM3_ARR   = 999u;    /* ~100-150 Hz PWM (0..1000) */
+  STM32_TIM3_PSC   = 41999u;  /* 2 kHz tick (0.5 ms/tick) @ 84 MHz TIM3CLK */
+  STM32_TIM3_ARR   = 1999u;   /* Exact 1.000 Hz PWM (1000 ms period) */
   STM32_TIM3_CCMR2 = (6u << 4) | (1u << 3) | (6u << 12) | (1u << 11); /* PWM1 + preload */
   STM32_TIM3_CCR3  = 0u;
   STM32_TIM3_CCR4  = 0u;
@@ -1597,6 +1601,7 @@ static void ADCS_MTQ_Set(bool enable, uint8_t d1_pct, uint8_t d2_pct, float w1, 
       stm32_gpiowrite(GPIO_MTQ1_PD10, false);
       STM32_TIM3_CCR3 = 0u;
       STM32_TIM3_CCR4 = 0u;
+      STM32_TIM3_EGR  = 1u;   /* Latch CCR=0 immediately */
       stm32_gpiowrite(GPIO_MTQ_EN_5V, false);
       return;
     }
@@ -1607,7 +1612,7 @@ static void ADCS_MTQ_Set(bool enable, uint8_t d1_pct, uint8_t d2_pct, float w1, 
   g_mtq1_duty = d1_pct;
   g_mtq2_duty = d2_pct;
 
-  /* MTQ1 (IC4): PWM1_IN1 = PD11, PWM1_IN2 = PD10 */
+  /* MTQ1 (IC4): PWM1_IN1 = PD11, PWM1_IN2 = PD10 (1 Hz: 800 ms ON / 200 ms OFF) */
   if (d1_pct > 0u)
     {
       g_mtq1_sign = (w1 >= 0.0f) ? 1 : -1;
@@ -1621,8 +1626,9 @@ static void ADCS_MTQ_Set(bool enable, uint8_t d1_pct, uint8_t d2_pct, float w1, 
       stm32_gpiowrite(GPIO_MTQ1_PD10, false);
     }
 
-  /* MTQ2 (IC5): PWM2_IN1 = PC8 (TIM3_CH3), PWM2_IN2 = PC9 (TIM3_CH4) */
-  uint32_t ccr_2 = (uint32_t)d2_pct * 10u;
+  /* MTQ2 (IC5): PWM2_IN1 = PC8 (TIM3_CH3), PWM2_IN2 = PC9 (TIM3_CH4)
+   * Hardware TIM3 1.000 Hz PWM: 1600 ticks * 0.5 ms = 800 ms ON, 200 ms OFF */
+  uint32_t ccr_2 = (d2_pct > 0u) ? (ADCS_MTQ_ON_MS * 2u) : 0u; /* 1600 = 800 ms */
   if (d2_pct == 0u)
     {
       g_mtq2_sign = 0;
@@ -1641,6 +1647,7 @@ static void ADCS_MTQ_Set(bool enable, uint8_t d1_pct, uint8_t d2_pct, float w1, 
       STM32_TIM3_CCR3 = 0u;
       STM32_TIM3_CCR4 = ccr_2;
     }
+  STM32_TIM3_EGR = 1u; /* Reset TIM3_CNT=0 & latch CCR immediately for exact 800ms ON / 200ms OFF */
 }
 
 static void ADCS_EKF_Init(struct adcs_ekf_s *ekf)
@@ -1915,6 +1922,11 @@ static void ADCS_Service(void)
           ADCS_MTQ_Set(false, 0u, 0u, 0.0f, 0.0f);
         }
 
+      /* Start the 800 ms ON timer immediately when MTQ turns ON so UART/Flash/log
+       * I/O does not stretch the 1.000 Hz (800 ms ON / 200 ms OFF) period. */
+      adcs_mtq_off_phase  = 0u;
+      adcs_phase_start_ms = get_tick_ms();
+
       uint8_t pkt[24];
       int32_t mtq1_ut100 = ADCS_CalcMtqUt100(g_mtq1_sign, g_mtq1_duty);
       int32_t mtq2_ut100 = ADCS_CalcMtqUt100(g_mtq2_sign, g_mtq2_duty);
@@ -1944,9 +1956,6 @@ static void ADCS_Service(void)
       msn_backup_write(pkt, sizeof(pkt));
 
       ADCS_LogSample(adcs_sample_count, gx, gy, gz, mx, my, mz);
-
-      adcs_mtq_off_phase  = 0u;
-      adcs_phase_start_ms = get_tick_ms();
       return;
     }
 
