@@ -540,6 +540,39 @@ namespace OpenBirdsOperation
                 label1.Text = "Message (max 128B)";
             }
 
+            if (pictureBox1 != null)
+            {
+                try
+                {
+                    string[] logoCandidates = new[]
+                    {
+                        Path.Combine(Application.StartupPath, "Images", "s2s_logo.png"),
+                        Path.Combine(Application.StartupPath, "OpenBirdsOperation", "Images", "s2s_logo.png"),
+                        Path.GetFullPath(Path.Combine(Application.StartupPath, "..", "..", "Images", "s2s_logo.png")),
+                        Path.GetFullPath(Path.Combine(Application.StartupPath, "..", "..", "..", "Images", "s2s_logo.png")),
+                        Path.GetFullPath(Path.Combine(Application.StartupPath, "..", "..", "..", "..", "Images", "s2s_logo.png"))
+                    };
+                    foreach (string lp in logoCandidates)
+                    {
+                        if (File.Exists(lp))
+                        {
+                            pictureBox1.BackgroundImage = null;
+                            pictureBox1.InitialImage = null;
+                            using (var img = Image.FromFile(lp))
+                            {
+                                pictureBox1.Image = new Bitmap(img);
+                            }
+                            pictureBox1.BackColor = Color.Transparent;
+                            pictureBox1.SizeMode = PictureBoxSizeMode.Zoom;
+                            pictureBox1.Location = new Point(324, 14);
+                            pictureBox1.Size = new Size(76, 76);
+                            break;
+                        }
+                    }
+                }
+                catch { }
+            }
+
             if (this.Controls["btnDpmOn"] == null)
             {
                 var btnOn = new Button
