@@ -1097,7 +1097,7 @@ namespace OpenBirdsOperation
             bool isFlashDownloadCmd =
                 cmdBytes[1] == "01" && cmdBytes[2] == "1D" &&
                 ((cmdBytes[3] == "D1" && (cmdBytes[4] == "F2" || cmdBytes[4] == "F3" || cmdBytes[4] == "F4" || cmdBytes[4] == "F8")) ||
-                 (cmdBytes[3] == "D2" && (cmdBytes[4] == "F5" || cmdBytes[4] == "F6" || cmdBytes[4] == "F7" || cmdBytes[4] == "F8")));
+                 (cmdBytes[3] == "D2" && (cmdBytes[4] == "F1" || cmdBytes[4] == "F5" || cmdBytes[4] == "F6" || cmdBytes[4] == "F7" || cmdBytes[4] == "F8" || cmdBytes[4] == "FC")));
             if (isFlashDownloadCmd && cmdBytes[11] == "00" && cmdBytes[12] == "00")
             {
                 MessageBox.Show(
@@ -1336,7 +1336,9 @@ namespace OpenBirdsOperation
             uint partBase = 0x04800000u;
             byte op3 = 0xF5; // CAM RGB default
 
-            if (cmbAddrPreset != null && cmbAddrPreset.SelectedIndex == 5)
+            if (cmbAddrPreset != null && cmbAddrPreset.SelectedIndex > 0 &&
+                cmbAddrPreset.SelectedIndex < AddressPresets.Length &&
+                AddressPresets[cmbAddrPreset.SelectedIndex].Item2 == 0x05600000u)
             {
                 partBase = 0x05600000u;
                 op3 = 0xF6; // CAM NIR
@@ -3681,7 +3683,7 @@ namespace OpenBirdsOperation
                             : GetMissionNameFromAddr(lastFlashAddr));
                     TrackMissionDownloadPacket(mName, pktNum, totNum, lastFlashAddr);
 
-                    if (lastFlashAddr >= 0x06800000UL && lastFlashAddr < 0x07000000UL)
+                    if (lastFlashAddr >= 0x06A00000UL && lastFlashAddr < 0x07200000UL)
                     {
                         epdmHistoryLines.Add(line);
                         if (epdmHistoryLines.Count > 1000) epdmHistoryLines.RemoveAt(0);
@@ -4088,6 +4090,61 @@ namespace OpenBirdsOperation
             return (uint)Math.Max(0, (int)numSkipPackets.Value);
         }
 
+        private static bool TryGetCommandPartitionBase(byte[] b, out uint partBase, out uint partSize)
+        {
+            partBase = 0u;
+            partSize = 0u;
+            if (b == null || b.Length < 13 || b[0] != 0x53 || b[1] != 0x01 || b[2] != 0x1D)
+            {
+                return false;
+            }
+            if ((b[3] == 0xD1 && b[4] == 0xF2) || (b[3] == 0xD3 && b[4] == 0xF3))
+            {
+                partBase = 0x00000000u; partSize = 32u * 1024u * 1024u; return true; // HK_1
+            }
+            if ((b[3] == 0xD1 && b[4] == 0xF3) || (b[3] == 0xD3 && b[4] == 0xFA))
+            {
+                partBase = 0x02000000u; partSize = 32u * 1024u * 1024u; return true; // HK_2
+            }
+            if ((b[3] == 0xD2 || b[3] == 0xD4) && b[4] == 0xF8)
+            {
+                partBase = 0x04000000u; partSize = 2u * 1024u * 1024u; return true;  // ADCS Mode 1
+            }
+            if ((b[3] == 0xD2 || b[3] == 0xD4) && b[4] == 0xFC)
+            {
+                partBase = 0x04200000u; partSize = 6u * 1024u * 1024u; return true;  // ADCS Mode 2 (ADCS_MTQ)
+            }
+            if ((b[3] == 0xD2 || b[3] == 0xD4) && b[4] == 0xF5)
+            {
+                partBase = 0x04800000u; partSize = 14u * 1024u * 1024u; return true; // CAM_RGB
+            }
+            if ((b[3] == 0xD2 || b[3] == 0xD4) && b[4] == 0xF6)
+            {
+                partBase = 0x05600000u; partSize = 14u * 1024u * 1024u; return true; // CAM_NIR
+            }
+            if ((b[3] == 0xD2 || b[3] == 0xD4) && b[4] == 0xF1)
+            {
+                partBase = 0x06400000u; partSize = 4u * 1024u * 1024u; return true;  // CAM_LOG
+            }
+            if (b[3] == 0xD3 && b[4] == 0xF0)
+            {
+                partBase = 0x06800000u; partSize = 2u * 1024u * 1024u; return true;  // Seek_Ptr
+            }
+            if ((b[3] == 0xD2 || b[3] == 0xD4) && b[4] == 0xF7)
+            {
+                partBase = 0x06A00000u; partSize = 8u * 1024u * 1024u; return true;  // EPDM
+            }
+            if ((b[3] == 0xD1 && b[4] == 0xF4) || (b[3] == 0xD3 && b[4] == 0xF4))
+            {
+                partBase = 0x07A00000u; partSize = 2u * 1024u * 1024u; return true;  // RSV
+            }
+            if (b[3] == 0xD3 && b[4] == 0xF1)
+            {
+                partBase = 0x07C00000u; partSize = 2u * 1024u * 1024u; return true;  // Flags
+            }
+            return false;
+        }
+
         public void SyncQuickEditFieldsFromCommandHex(bool forceOverwriteInputs = false)
         {
             if (syncingCmdFields) return;
@@ -4101,12 +4158,19 @@ namespace OpenBirdsOperation
                 uint addr = ((uint)b[7] << 24) | ((uint)b[8] << 16) | ((uint)b[9] << 8) | b[10];
                 ushort pkts = isCamFetchPair ? (ushort)(b[5] > 0 ? b[5] : 1) : (ushort)((b[11] << 8) | b[12]);
 
+                uint effectiveAddr = addr;
+                if (TryGetCommandPartitionBase(b, out uint cmdPartBase, out uint cmdPartSize) &&
+                    cmdPartBase != 0u && addr < cmdPartSize)
+                {
+                    effectiveAddr = cmdPartBase + addr;
+                }
+
                 if (txtStartAddr != null && (forceOverwriteInputs || !txtStartAddr.Focused))
                 {
-                    txtStartAddr.Text = addr.ToString("X8");
+                    txtStartAddr.Text = effectiveAddr.ToString("X8");
                     txtStartAddr.BackColor = SystemColors.Window;
                 }
-                SelectMatchingAddressPresetAndSkip(addr, forceOverwriteInputs);
+                SelectMatchingAddressPresetAndSkip(effectiveAddr, forceOverwriteInputs);
 
                 if (numPacketCount != null && (forceOverwriteInputs || (!numPacketCount.Focused && !numPacketCount.ContainsFocus)))
                 {
@@ -5695,9 +5759,9 @@ namespace OpenBirdsOperation
             bool alreadyFlashDl =
                 bytes[0] == 0x53 && bytes[1] == 0x01 && bytes[2] == 0x1D &&
                 ((bytes[3] == 0xD1 && (bytes[4] == 0xF2 || bytes[4] == 0xF3 || bytes[4] == 0xF4 || bytes[4] == 0xF8)) ||
-                 (bytes[3] == 0xD2 && (bytes[4] == 0xF5 || bytes[4] == 0xF6 || bytes[4] == 0xF7 || bytes[4] == 0xF8)) ||
+                 (bytes[3] == 0xD2 && (bytes[4] == 0xF1 || bytes[4] == 0xF5 || bytes[4] == 0xF6 || bytes[4] == 0xF7 || bytes[4] == 0xF8 || bytes[4] == 0xFC)) ||
                  (bytes[3] == 0xD3 && (bytes[4] == 0xF0 || bytes[4] == 0xF1 || bytes[4] == 0xF3 || bytes[4] == 0xF4 || bytes[4] == 0xFA)) ||
-                 (bytes[3] == 0xD4 && (bytes[4] == 0xF5 || bytes[4] == 0xF6 || bytes[4] == 0xF7 || bytes[4] == 0xF8)));
+                 (bytes[3] == 0xD4 && (bytes[4] == 0xF1 || bytes[4] == 0xF5 || bytes[4] == 0xF6 || bytes[4] == 0xF7 || bytes[4] == 0xF8 || bytes[4] == 0xFC)));
             if (!forcePartitionOpcode && !alreadyFlashDl) return;
             bool keepRawF8 = alreadyFlashDl && bytes[3] == 0xD1 && bytes[4] == 0xF8 && !forcePartitionOpcode;
 
@@ -5706,22 +5770,24 @@ namespace OpenBirdsOperation
                 bytes[0] = 0x53;
                 bytes[1] = 0x01;
                 bytes[2] = 0x1D;
-                switch (matchIdx)
+                switch (baseAddr)
                 {
-                    case 1: bytes[3] = 0xD1; bytes[4] = 0xF2; bytes[5] = 0x00; bytes[6] = 0xF2; break; // HK_1
-                    case 2: bytes[3] = 0xD1; bytes[4] = 0xF3; bytes[5] = 0x00; bytes[6] = 0x00; break; // HK_2
-                    case 3: bytes[3] = 0xD2; bytes[4] = 0xF8; bytes[5] = 0x00; bytes[6] = 0x00; break; // ADCS
-                    case 4: // CAM_RGB
+                    case 0x00000000u: bytes[3] = 0xD1; bytes[4] = 0xF2; bytes[5] = 0x00; bytes[6] = 0xF2; break; // HK_1
+                    case 0x02000000u: bytes[3] = 0xD1; bytes[4] = 0xF3; bytes[5] = 0x00; bytes[6] = 0x00; break; // HK_2
+                    case 0x04000000u: bytes[3] = 0xD2; bytes[4] = 0xF8; bytes[5] = 0x00; bytes[6] = 0x00; break; // ADCS Mode 1
+                    case 0x04200000u: bytes[3] = 0xD2; bytes[4] = 0xFC; bytes[5] = 0x00; bytes[6] = 0x00; break; // ADCS Mode 2 (ADCS_MTQ)
+                    case 0x04800000u: // CAM_RGB
                         bytes[3] = 0xD2; bytes[4] = 0xF5;
                         if (bytes[5] != 0xCA) { bytes[5] = 0x00; bytes[6] = 0x00; }
                         break;
-                    case 5: // CAM_NIR
+                    case 0x05600000u: // CAM_NIR
                         bytes[3] = 0xD2; bytes[4] = 0xF6;
                         if (bytes[5] != 0xCA) { bytes[5] = 0x00; bytes[6] = 0x00; }
                         break;
-                    case 6: bytes[3] = 0xD2; bytes[4] = 0xF7; bytes[5] = 0x00; bytes[6] = 0x00; break; // EPDM
-                    case 8: bytes[3] = 0xD1; bytes[4] = 0xF4; bytes[5] = 0x00; bytes[6] = 0x00; break; // RSV
-                    default: bytes[3] = 0xD1; bytes[4] = 0xF8; bytes[5] = 0x00; bytes[6] = 0x00; break;
+                    case 0x06400000u: bytes[3] = 0xD2; bytes[4] = 0xF1; bytes[5] = 0x00; bytes[6] = 0x00; break; // CAM_LOG
+                    case 0x06A00000u: bytes[3] = 0xD2; bytes[4] = 0xF7; bytes[5] = 0x00; bytes[6] = 0x00; break; // EPDM
+                    case 0x07A00000u: bytes[3] = 0xD1; bytes[4] = 0xF4; bytes[5] = 0x00; bytes[6] = 0x00; break; // RSV
+                    default: bytes[3] = 0xD1; bytes[4] = 0xF8; bytes[5] = 0x00; bytes[6] = 0x00; break; // Seek_Ptr, DP_M, Flags, Size
                 }
             }
 
@@ -5733,7 +5799,7 @@ namespace OpenBirdsOperation
             ushort curPkts = (ushort)((bytes[11] << 8) | bytes[12]);
             if (curPkts == 0)
             {
-                curPkts = (ushort)((matchIdx == 4 || matchIdx == 5) ? 69 : 5);
+                curPkts = (ushort)((baseAddr == 0x04800000u || baseAddr == 0x05600000u) ? 69 : 5);
                 bytes[11] = (byte)((curPkts >> 8) & 0xFF);
                 bytes[12] = (byte)(curPkts & 0xFF);
                 if (numPacketCount != null)
@@ -5751,11 +5817,11 @@ namespace OpenBirdsOperation
             {
                 uint skip = (addr >= baseAddr) ? ((addr - baseAddr) / PacketByteStride) : 0u;
                 string curComment = Comments.Text ?? "";
-                if (forcePartitionOpcode || curComment.StartsWith("Download ", StringComparison.Ordinal))
+                if (forcePartitionOpcode)
                 {
                     Comments.Text = $"Download {AddressPresets[matchIdx].Item1} (@ 0x{addr:X8} - Skip {skip}, {curPkts} Pkts)";
                 }
-                else if (curComment.StartsWith("DOWNLOAD ", StringComparison.OrdinalIgnoreCase))
+                else if (curComment.StartsWith("Download ", StringComparison.OrdinalIgnoreCase))
                 {
                     string prefix = Regex.Replace(curComment, @"\s*\(@\s*0x[0-9A-Fa-f]+.*$", "");
                     Comments.Text = $"{prefix.TrimEnd()} (@ 0x{addr:X8} - Skip {skip}, {curPkts} Pkts)";
