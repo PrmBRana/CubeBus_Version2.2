@@ -660,3 +660,4 @@ STM32_Programmer_CLI -c port=SWD -w nuttx.bin 0x08000000 -v -rst
 - `SAT_STATUS_ANT_DEPLOYED` (`ANT_FLAG = 1`) is **only set once `ant_deploy_count >= 3`** (after 3 daily 24-hour reset cycles).
 # ADCS_MSN_BUS_Reservation_Table_Antenna
 # Slippers2Sat_Version2_OBC_COM_EPDM_ADCS_CAM
+# Cubus_Version2.1
