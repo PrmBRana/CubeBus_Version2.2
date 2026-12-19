@@ -270,20 +270,32 @@ def decode_flash_payload_bytes(raw_bytes):
     if len(raw_bytes) < 72:
         return None
     try:
-        adc1 = struct.unpack('<16h', raw_bytes[0:32])
         f1 = struct.unpack('<H', raw_bytes[32:34])[0]
-        adc2 = struct.unpack('<12h', raw_bytes[34:58])
-        imu = struct.unpack('<6h', raw_bytes[58:70])
         f2 = struct.unpack('<H', raw_bytes[70:72])[0]
-        # Data end footer is only present when the full 128-byte packet was received
-        if len(raw_bytes) >= 128:
-            f_end = struct.unpack('<H', raw_bytes[126:128])[0]
-        else:
-            f_end = None
-        return {
-            'adc1': adc1, 'f1': f1,
-            'adc2': adc2, 'imu': imu, 'f2': f2, 'f_end': f_end
-        }
+        f_end = struct.unpack('<H', raw_bytes[126:128])[0] if len(raw_bytes) >= 128 else None
+
+        if f_end is not None and f_end not in (0xAACC, 0xCCAA):
+            return None
+
+        if f1 in (0xAA55, 0x55AA) and f2 in (0xBB66, 0x66BB):
+            adc1 = struct.unpack('<16h', raw_bytes[0:32])
+            adc2 = struct.unpack('<12h', raw_bytes[34:58])
+            imu = struct.unpack('<6h', raw_bytes[58:70])
+            return {
+                'kind': 'HK1',
+                'adc1': adc1, 'f1': f1,
+                'adc2': adc2, 'imu': imu, 'f2': f2, 'f_end': f_end
+            }
+
+        if f1 == 0x0000 and f2 in (0xBB66, 0x66BB) and raw_bytes[12:70] == b'\x00' * 58:
+            imu = struct.unpack('<6h', raw_bytes[0:12])
+            return {
+                'kind': 'HK2',
+                'adc1': None, 'f1': f1,
+                'adc2': None, 'imu': imu, 'f2': f2, 'f_end': f_end
+            }
+
+        return None
     except Exception:
         return None
 
@@ -3508,7 +3520,32 @@ def run_gui(default_port=None, baudrate=115200, pa="HP"):
                     pass
 
         parsed = decode_flash_payload_bytes(raw_bytes)
-        if parsed:
+        if parsed and parsed.get('kind') == 'HK2':
+            imu = parsed['imu']
+            f2 = parsed['f2']
+            f_end = parsed['f_end']
+            f2_ok = "[VALID 0xBB66]" if f2 in (0xBB66, 0x66BB) else f"[0x{f2:04X}]"
+            f_end_ok = "[not present]" if f_end is None else (
+                "[VALID 0xAACC]" if f_end in (0xAACC, 0xCCAA) else f"[0x{f_end:04X}]")
+
+            _set_hk_card("gx", f"{imu[0]:+d} c-dps")
+            _set_hk_card("gy", f"{imu[1]:+d} c-dps")
+            _set_hk_card("gz", f"{imu[2]:+d} c-dps")
+            _set_hk_card("mx", f"{imu[3]:+d} uT")
+            _set_hk_card("my", f"{imu[4]:+d} uT")
+            _set_hk_card("mz", f"{imu[5]:+d} uT")
+            hk_meta_var.set(
+                f"Last Flash Sync: {stamp} | Decoded HK_2 IMU Only "
+                f"({f2_ok} {f_end_ok})")
+            summary = (
+                f"► DECODED HK_2 (IMU ONLY - ADC1/ADC2 UNCHANGED):\n"
+                f"  IMU : Gyro=[{imu[0]:+d}, {imu[1]:+d}, {imu[2]:+d}] c-dps  |  "
+                f"Mag=[{imu[3]:+d}, {imu[4]:+d}, {imu[5]:+d}] uT  {f2_ok}\n"
+                f"  Packet End Footer: {f_end_ok}\n\n"
+            )
+            flash_text.insert(tk.END, summary)
+
+        elif parsed and parsed.get('kind') == 'HK1':
             a1 = parsed['adc1']
             a2 = parsed['adc2']
             imu = parsed['imu']
@@ -3524,13 +3561,13 @@ def run_gui(default_port=None, baudrate=115200, pa="HP"):
                 f_end_ok = "[VALID 0xAACC]" if f_end in (0xAACC, 0xCCAA) \
                     else f"[0x{f_end:04X}]"
 
-            # Update live telemetry dashboard cards
+            # Update live telemetry dashboard cards (ADC1 temperatures are stored x100)
             _set_hk_card("vbat", f"{a1[0]/100.0:.2f} V")
             _set_hk_card("vsol", f"{a1[1]/100.0:.2f} V")
             _set_hk_card("vbus", f"{a1[2]/100.0:.2f} V")
-            _set_hk_card("t_ant", f"{a1[8]/10.0:.1f} °C")
-            _set_hk_card("t_bat", f"{a1[9]/10.0:.1f} °C")
-            _set_hk_card("t_bpb", f"{a1[10]/10.0:.1f} °C")
+            _set_hk_card("t_ant", f"{a1[8]/100.0:.1f} °C")
+            _set_hk_card("t_bat", f"{a1[9]/100.0:.1f} °C")
+            _set_hk_card("t_bpb", f"{a1[10]/100.0:.1f} °C")
             _set_hk_card("i_unreg", f"{a2[0]/100.0:.2f} A")
             _set_hk_card("i_3v3", f"{a2[1]/100.0:.2f} A")
             _set_hk_card("i_5v", f"{a2[2]/100.0:.2f} A")
@@ -3553,9 +3590,9 @@ def run_gui(default_port=None, baudrate=115200, pa="HP"):
                 "vbat": round(a1[0]/100.0, 2),
                 "vsol": round(a1[1]/100.0, 2),
                 "vbus": round(a1[2]/100.0, 2),
-                "t_ant": round(a1[8]/10.0, 1),
-                "t_bat": round(a1[9]/10.0, 1),
-                "t_bpb": round(a1[10]/10.0, 1),
+                "t_ant": round(a1[8]/100.0, 1),
+                "t_bat": round(a1[9]/100.0, 1),
+                "t_bpb": round(a1[10]/100.0, 1),
                 "i_unreg": round(a2[0]/100.0, 2),
                 "i_3v3": round(a2[1]/100.0, 2),
                 "i_5v": round(a2[2]/100.0, 2),
@@ -3566,7 +3603,7 @@ def run_gui(default_port=None, baudrate=115200, pa="HP"):
                 "mx": imu[3],
                 "my": imu[4],
                 "mz": imu[5],
-                "crc": "VALID" if (f1 == 0xAA55 and f2 == 0xBB66) else "ERR"
+                "crc": "VALID" if (f1 in (0xAA55, 0x55AA) and f2 in (0xBB66, 0x66BB)) else "ERR"
             }
             if "hk_history" not in state:
                 state["hk_history"] = []
@@ -3595,8 +3632,8 @@ def run_gui(default_port=None, baudrate=115200, pa="HP"):
             summary = (
                 f"► DECODED TELEMETRY (BETWEEN HEADER & FOOTER):\n"
                 f"  ADC1: Bat={a1[0]/100.0:.2f}V, Sol={a1[1]/100.0:.2f}V, "
-                f"Bus={a1[2]/100.0:.2f}V, AntT={a1[8]/10.0:.1f}°C, "
-                f"BatT={a1[9]/10.0:.1f}°C, BPBT={a1[10]/10.0:.1f}°C  {f1_ok}\n"
+                f"Bus={a1[2]/100.0:.2f}V, AntT={a1[8]/100.0:.1f}°C, "
+                f"BatT={a1[9]/100.0:.1f}°C, BPBT={a1[10]/100.0:.1f}°C  {f1_ok}\n"
                 f"  ADC2: Unreg={a2[0]/100.0:.2f}A, 3V3={a2[1]/100.0:.2f}A, "
                 f"5V={a2[2]/100.0:.2f}A, Bat={a2[3]/100.0:.2f}A\n"
                 f"  IMU : Gyro=[{imu[0]:+d}, {imu[1]:+d}, {imu[2]:+d}] c-dps  |  "
@@ -3604,6 +3641,11 @@ def run_gui(default_port=None, baudrate=115200, pa="HP"):
                 f"  Packet End Footer: {f_end_ok}\n\n"
             )
             flash_text.insert(tk.END, summary)
+        elif len(raw_bytes) >= 72:
+            flash_text.insert(
+                tk.END,
+                "► [SKIPPED] Invalid or corrupted HK packet (footer mismatch — "
+                "ADC1/ADC2 dashboard not overwritten).\n\n")
 
         # Print Formatted 16-Bytes-Per-Row HEX & ASCII Grid
         flash_text.insert(tk.END, "► RAW HEX BYTE GRID:\n")
