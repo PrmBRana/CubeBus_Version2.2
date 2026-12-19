@@ -3842,6 +3842,7 @@ void obc_ant_deploy_boot_check(void)
 
 static uint32_t g_global_reset_base_elapsed_sec = 0UL;
 static uint32_t g_global_reset_last_bkp_sec     = 0UL;
+static uint32_t g_global_reset_last_log_sec     = 0UL;
 
 static void sat_global_reset_bkp_clear(void)
 {
@@ -3850,6 +3851,7 @@ static void sat_global_reset_bkp_clear(void)
   WL55_TAMP_BKP4R = 0UL;
   g_global_reset_base_elapsed_sec = 0UL;
   g_global_reset_last_bkp_sec     = 0UL;
+  g_global_reset_last_log_sec     = 0UL;
 }
 
 static void sat_global_reset_bkp_init(void)
@@ -3869,14 +3871,19 @@ static void sat_global_reset_bkp_init(void)
         }
       g_global_reset_base_elapsed_sec = adj;
       g_global_reset_last_bkp_sec     = adj;
+      g_global_reset_last_log_sec     = adj;
       WL55_TAMP_BKP4R = adj;
-      printf("[OBC_MAIN] [GLOBAL_RESET] Resumed 24h timer after reset: %lu / %lu s elapsed\n",
-             (unsigned long)adj, (unsigned long)GLOBAL_RESET_INTERVAL_SEC);
+      printf("[OBC_MAIN] [GLOBAL_RESET] Resumed 24h timer after reset: %lu / %lu s elapsed | ANT_DEPLOY=%u/%lu ANT_FLAG=%u\n",
+             (unsigned long)adj, (unsigned long)GLOBAL_RESET_INTERVAL_SEC,
+             (unsigned)g_sat_flags.ant_deploy_count,
+             (unsigned long)ANT_DEPLOY_MAX_ATTEMPTS,
+             ((g_sat_flags.status_flags & SAT_STATUS_ANT_DEPLOYED) != 0UL) ? 1U : 0U);
     }
   else
     {
       g_global_reset_base_elapsed_sec = 0UL;
       g_global_reset_last_bkp_sec     = 0UL;
+      g_global_reset_last_log_sec     = 0UL;
       WL55_TAMP_BKP4R = 0UL;
       WL55_TAMP_BKP3R = GLOBAL_RST_BKP_MAGIC;
     }
@@ -3903,6 +3910,22 @@ static void sat_check_24h_global_reset(struct timespec *reset_ref_ts)
           WL55_TAMP_BKP4R = elapsed;
           WL55_TAMP_BKP3R = GLOBAL_RST_BKP_MAGIC;
           g_global_reset_last_bkp_sec = elapsed;
+        }
+      if ((elapsed - g_global_reset_last_log_sec) >= 60UL)
+        {
+          uint32_t rem = GLOBAL_RESET_INTERVAL_SEC - elapsed;
+          g_global_reset_last_log_sec = elapsed;
+          printf("[OBC_MAIN] [GLOBAL_RESET] 24h Timer: %02luh %02lum %02lus elapsed (%02luh %02lum %02lus left) | ANT_DEPLOY=%u/%lu ANT_FLAG=%u WDT_RST=%u\n",
+                 (unsigned long)(elapsed / 3600UL),
+                 (unsigned long)((elapsed % 3600UL) / 60UL),
+                 (unsigned long)(elapsed % 60UL),
+                 (unsigned long)(rem / 3600UL),
+                 (unsigned long)((rem % 3600UL) / 60UL),
+                 (unsigned long)(rem % 60UL),
+                 (unsigned)g_sat_flags.ant_deploy_count,
+                 (unsigned long)ANT_DEPLOY_MAX_ATTEMPTS,
+                 ((g_sat_flags.status_flags & SAT_STATUS_ANT_DEPLOYED) != 0UL) ? 1U : 0U,
+                 (unsigned)g_sat_flags.wdt_reset_cnt);
         }
       return;
     }
