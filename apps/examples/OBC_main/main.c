@@ -182,7 +182,8 @@ struct sat_lifetime_flags_s
   uint32_t boot_count;       /* Total boot cycles */
   uint32_t global_reset_cnt; /* Total 24h PA11 global resets triggered */
   uint32_t status_flags;     /* Bitmask of SAT_STATUS_* */
-  uint32_t ant_deploy_count; /* Antenna deployment burn count (0..3) */
+  uint16_t ant_deploy_count; /* Antenna deployment burn count (0..3) */
+  uint16_t wdt_reset_cnt;    /* Watchdog / unexpected warm resets */
   uint32_t crc32;            /* CRC-32 over first 28 bytes */
 };
 
@@ -1499,6 +1500,10 @@ static int send_telemetry_to_ringbuffer(
   g_last_b2_i5v  = (int16_t)v_5v_i_int;
   g_last_b2_ibat = (int16_t)bat_i_int;
 
+  int16_t wdt_cnt = (g_sat_flags.wdt_reset_cnt <= 32767U)
+                    ? (int16_t)g_sat_flags.wdt_reset_cnt
+                    : (int16_t)32767;
+
   live_telem_update_float(
       TELEM_ID_B2,
       (int16_t)main3v3_i_int,
@@ -1506,11 +1511,12 @@ static int send_telemetry_to_ringbuffer(
       (int16_t)bat_i_int,
       (int16_t)flag1,
       (int16_t)flag2);
-  printf("[OBC_MAIN] [TX -> M0+] Beacon 2 buffered (I_3v3=%d.%02dA, I_5v=%d.%02dA, I_bat=%s%d.%02dA, resets/boot=%d, f2=%d)\n",
+  live_telem_update_float(TELEM_ID_B2_EXT, wdt_cnt, 0, 0, 0, 0);
+  printf("[OBC_MAIN] [TX -> M0+] Beacon 2 buffered (I_3v3=%d.%02dA, I_5v=%d.%02dA, I_bat=%s%d.%02dA, resets/boot=%d, f2=%d, wdt=%d)\n",
          (int)abs(main3v3_i_int / 100), (int)abs(main3v3_i_int % 100),
          (int)abs(v_5v_i_int / 100), (int)abs(v_5v_i_int % 100),
          (bat_i_int < 0) ? "-" : "", (int)abs(bat_i_int / 100), (int)abs(bat_i_int % 100),
-         (int)flag1, (int)flag2);
+         (int)flag1, (int)flag2, (int)wdt_cnt);
   /*
    * Ring IPCC beacon doorbell.
    */
@@ -1773,6 +1779,27 @@ static void flush_cam_write_buf_to_rb(uint32_t frame_id, uint8_t *write_buf,
 #define WL55_FLASH_CR_PNB_MASK    (0x7FUL << WL55_FLASH_CR_PNB_SHIFT)
 #define WL55_FLASH_CR_START       (1UL << 16)
 #define WL55_FLASH_CR_LOCK        (1UL << 31)
+
+/* Backup domain & TAMP backup registers (preserved across NRST / WDT reset) */
+#define WL55_RCC_APB1ENR1         (*(volatile uint32_t *)0x58000058UL)
+#define WL55_PWR_CR1              (*(volatile uint32_t *)0x58000400UL)
+#define WL55_TAMP_BKP0R           (*(volatile uint32_t *)0x4000B100UL)
+#define WL55_TAMP_BKP1R           (*(volatile uint32_t *)0x4000B104UL)
+#define WL55_TAMP_BKP2R           (*(volatile uint32_t *)0x4000B108UL)
+#define WL55_TAMP_BKP3R           (*(volatile uint32_t *)0x4000B10CUL)
+#define WL55_TAMP_BKP4R           (*(volatile uint32_t *)0x4000B110UL)
+
+#define GLOBAL_RST_BKP_MAGIC            0x32344852UL /* "24HR" */
+#define GLOBAL_RST_BKP_SAVE_INTERVAL_S  10UL
+#define RSV_WDT_DOWNTIME_SEC            32U          /* 30s M0+ stall + ~2s NRST reboot */
+
+static void wl55_bkp_domain_enable(void)
+{
+  WL55_RCC_APB1ENR1 |= (1UL << 10); /* RCC_APB1ENR1_RTCAPBEN */
+  (void)WL55_RCC_APB1ENR1;          /* Read-back delay before TAMP/PWR access */
+  WL55_PWR_CR1      |= (1UL << 8);  /* PWR_CR1_DBP */
+  (void)WL55_PWR_CR1;
+}
 
 /* Configure PA0 (EN 5V DC/DC & OCP), PA12 (EN 3V3 DC/DC & OCP), and PC13 (MSN Board EN)
  * as outputs, all initially OFF (LOW) at boot to save power.
@@ -3556,6 +3583,10 @@ static void obc_ant_push_beacon2_flag(void)
                   ? (int16_t)1
                   : (int16_t)0;
 
+  int16_t wdt_cnt = (g_sat_flags.wdt_reset_cnt <= 32767U)
+                    ? (int16_t)g_sat_flags.wdt_reset_cnt
+                    : (int16_t)32767;
+
   pthread_mutex_lock(&g_beacon_mutex);
   live_telem_update_float(TELEM_ID_B2,
                           g_last_b2_i3v3,
@@ -3563,6 +3594,7 @@ static void obc_ant_push_beacon2_flag(void)
                           g_last_b2_ibat,
                           flag1,
                           flag2);
+  live_telem_update_float(TELEM_ID_B2_EXT, wdt_cnt, 0, 0, 0, 0);
   ipcc_m4_send(IPCC_CH_BEACON);
   pthread_mutex_unlock(&g_beacon_mutex);
 }
@@ -3724,11 +3756,17 @@ void obc_ant_deploy_boot_check(void)
     }
   if (int_valid && ext_valid)
     {
-      uint32_t max_cnt = (int_rec.ant_deploy_count > ext_rec.ant_deploy_count)
+      uint16_t max_cnt = (int_rec.ant_deploy_count > ext_rec.ant_deploy_count)
                        ? int_rec.ant_deploy_count : ext_rec.ant_deploy_count;
       if (max_cnt > g_sat_flags.ant_deploy_count)
         {
           g_sat_flags.ant_deploy_count = max_cnt;
+        }
+      uint16_t max_wdt = (int_rec.wdt_reset_cnt > ext_rec.wdt_reset_cnt)
+                       ? int_rec.wdt_reset_cnt : ext_rec.wdt_reset_cnt;
+      if (max_wdt > g_sat_flags.wdt_reset_cnt)
+        {
+          g_sat_flags.wdt_reset_cnt = max_wdt;
         }
     }
   printf("  Deploy Attempts          : %lu / %lu\n",
@@ -3738,6 +3776,18 @@ void obc_ant_deploy_boot_check(void)
   g_sat_flags.status_flags &= ~SAT_STATUS_GLOBAL_RST_24H;
   g_sat_flags.boot_count++;
   g_sat_flags.status_flags |= (SAT_STATUS_BOOT_OK | SAT_STATUS_WDT_PB8_HIGH);
+
+  /* Count unexpected warm/WDT resets (backup magic preserved, not 24h reset) */
+  wl55_bkp_domain_enable();
+  if (!is_24h_reset && (WL55_TAMP_BKP3R == GLOBAL_RST_BKP_MAGIC))
+    {
+      if (g_sat_flags.wdt_reset_cnt < 0xFFFFU)
+        {
+          g_sat_flags.wdt_reset_cnt++;
+        }
+      printf("  WDT/Warm Reset Detected  : wdt_reset_cnt = %u\n",
+             (unsigned)g_sat_flags.wdt_reset_cnt);
+    }
 
   /* 3. Skip 30:00 hold & burn if:
    *    (a) ANT_FLAG is already 1 (or all 3 attempts completed), OR
@@ -3790,6 +3840,48 @@ void obc_ant_deploy_boot_check(void)
   fflush(stdout);
 }
 
+static uint32_t g_global_reset_base_elapsed_sec = 0UL;
+static uint32_t g_global_reset_last_bkp_sec     = 0UL;
+
+static void sat_global_reset_bkp_clear(void)
+{
+  wl55_bkp_domain_enable();
+  WL55_TAMP_BKP3R = 0UL;
+  WL55_TAMP_BKP4R = 0UL;
+  g_global_reset_base_elapsed_sec = 0UL;
+  g_global_reset_last_bkp_sec     = 0UL;
+}
+
+static void sat_global_reset_bkp_init(void)
+{
+  wl55_bkp_domain_enable();
+  if (WL55_TAMP_BKP3R == GLOBAL_RST_BKP_MAGIC)
+    {
+      uint32_t saved_elapsed = WL55_TAMP_BKP4R;
+      if (saved_elapsed > GLOBAL_RESET_INTERVAL_SEC)
+        {
+          saved_elapsed = GLOBAL_RESET_INTERVAL_SEC;
+        }
+      uint32_t adj = saved_elapsed + RSV_WDT_DOWNTIME_SEC;
+      if (adj > GLOBAL_RESET_INTERVAL_SEC)
+        {
+          adj = GLOBAL_RESET_INTERVAL_SEC;
+        }
+      g_global_reset_base_elapsed_sec = adj;
+      g_global_reset_last_bkp_sec     = adj;
+      WL55_TAMP_BKP4R = adj;
+      printf("[OBC_MAIN] [GLOBAL_RESET] Resumed 24h timer after reset: %lu / %lu s elapsed\n",
+             (unsigned long)adj, (unsigned long)GLOBAL_RESET_INTERVAL_SEC);
+    }
+  else
+    {
+      g_global_reset_base_elapsed_sec = 0UL;
+      g_global_reset_last_bkp_sec     = 0UL;
+      WL55_TAMP_BKP4R = 0UL;
+      WL55_TAMP_BKP3R = GLOBAL_RST_BKP_MAGIC;
+    }
+}
+
 static void sat_check_24h_global_reset(struct timespec *reset_ref_ts)
 {
   struct timespec now_ts;
@@ -3801,9 +3893,17 @@ static void sat_check_24h_global_reset(struct timespec *reset_ref_ts)
       return;
     }
 
-  uint32_t elapsed = (uint32_t)(now_ts.tv_sec - reset_ref_ts->tv_sec);
+  uint32_t mono_elapsed = (uint32_t)(now_ts.tv_sec - reset_ref_ts->tv_sec);
+  uint32_t elapsed = g_global_reset_base_elapsed_sec + mono_elapsed;
   if (elapsed < GLOBAL_RESET_INTERVAL_SEC)
     {
+      if ((elapsed - g_global_reset_last_bkp_sec) >= GLOBAL_RST_BKP_SAVE_INTERVAL_S)
+        {
+          wl55_bkp_domain_enable();
+          WL55_TAMP_BKP4R = elapsed;
+          WL55_TAMP_BKP3R = GLOBAL_RST_BKP_MAGIC;
+          g_global_reset_last_bkp_sec = elapsed;
+        }
       return;
     }
 
@@ -3825,6 +3925,8 @@ static void sat_check_24h_global_reset(struct timespec *reset_ref_ts)
   printf("=============================================================\n");
 
   sat_lifetime_flags_save_both();
+  /* Clear backup timer before asserting 24h reset so the next cycle starts at 0 */
+  sat_global_reset_bkp_clear();
   fflush(stdout);
   usleep(50000); /* 50 ms settle after flash writes */
 
@@ -3840,9 +3942,16 @@ static void sat_check_24h_global_reset(struct timespec *reset_ref_ts)
   usleep(GLOBAL_RESET_PULSE_US);
 
   /* If external Global Reset IC is not populated (bench test), release PA11
-   * and start the next 24h cycle instead of spinning. */
+   * and trigger the stm32_boot WDT/up_systemreset() fallback so the MCU
+   * always performs a real reboot after 24h. */
   WL55_GPIOA_BSRR = (1UL << (11 + 16)); /* PA11 LOW */
-  clock_gettime(CLOCK_MONOTONIC, reset_ref_ts);
+  printf("[OBC_MAIN] [GLOBAL_RESET] PA11 did not reset -> triggering WDT/system reset fallback...\n");
+  fflush(stdout);
+  (*(volatile uint32_t *)0x20008048UL) = 0x57445452UL; /* OBC_WDT_RST_MAGIC_VAL ("WDTR") */
+  while (1)
+    {
+      usleep(100000);
+    }
 }
 
 static int mission_push_rb_retry(storage_part_t part, uint8_t flags,
@@ -4425,10 +4534,12 @@ static void erase_all_flash_partitions(uint8_t mode)
             }
         }
       seek_ptr_reset_ram();
+      sat_global_reset_bkp_clear();
       /* Also reset ANT_FLAG & deploy count in BOTH flashes so power OFF->ON
        * after ERASE ALL starts cleanly from Antenna Deployment Attempt 1/3. */
       g_sat_flags.status_flags &= ~(SAT_STATUS_ANT_DEPLOYED | SAT_STATUS_GLOBAL_RST_24H);
-      g_sat_flags.ant_deploy_count = 0UL;
+      g_sat_flags.ant_deploy_count = 0U;
+      g_sat_flags.wdt_reset_cnt = 0U;
       sat_lifetime_flags_save_both();
       obc_ant_push_beacon2_flag();
       printf("[OBC_MAIN] [ERASE ALL] Reset ANT_FLAG=0 & deploy_count=0 (WL55 P99 + Micron)\n");
@@ -4479,6 +4590,33 @@ static struct seek_ptr_s g_seek_ptr =
 static bool g_seek_ptr_loaded = false;
 
 #define RSV_RAM_FALLBACK_CAP 8U
+#define RSV_BKP_MAGIC        0x52535642UL  /* "RSVB" */
+
+static void rsv_bkp_save(uint32_t seq_id, uint32_t rem_sec)
+{
+  wl55_bkp_domain_enable();
+  WL55_TAMP_BKP1R = seq_id;
+  WL55_TAMP_BKP2R = rem_sec;
+  WL55_TAMP_BKP0R = RSV_BKP_MAGIC;
+}
+
+static bool rsv_bkp_load(uint32_t seq_id, uint32_t *rem_out)
+{
+  wl55_bkp_domain_enable();
+  if (WL55_TAMP_BKP0R == RSV_BKP_MAGIC && WL55_TAMP_BKP1R == seq_id)
+    {
+      *rem_out = WL55_TAMP_BKP2R;
+      return true;
+    }
+  return false;
+}
+
+static void rsv_bkp_clear(void)
+{
+  wl55_bkp_domain_enable();
+  WL55_TAMP_BKP0R = 0U;
+}
+
 static struct rsv_entry_s g_rsv_head_ent;
 static bool     g_rsv_head_valid  = false;
 static uint32_t g_rsv_head_idx    = 0U;
@@ -4843,12 +4981,36 @@ static void rsv_process_pending(void)
       g_rsv_head_ent   = ent;
       g_rsv_head_idx   = g_seek_ptr.read_index;
       g_rsv_head_valid = true;
+
+      uint32_t load_up = ant_uptime_sec();
+      if (g_rsv_head_ent.boot_id != (uint16_t)(g_sat_flags.boot_count & 0xFFFFU))
+        {
+          uint32_t saved_rem = 0U;
+          if (rsv_bkp_load(g_rsv_head_ent.seq_id, &saved_rem))
+            {
+              uint32_t adj_rem = (saved_rem > RSV_WDT_DOWNTIME_SEC)
+                                 ? (saved_rem - RSV_WDT_DOWNTIME_SEC)
+                                 : 0U;
+              g_rsv_head_ent.target_uptime = load_up + adj_rem;
+              printf("[OBC_MAIN] [RSV] Resumed #%lu (%s) after WDT reset: %lu s left (saved %lu s)\n",
+                     (unsigned long)g_seek_ptr.read_index,
+                     rsv_cmd_name(g_rsv_head_ent.cmd),
+                     (unsigned long)adj_rem, (unsigned long)saved_rem);
+            }
+          else
+            {
+              g_rsv_head_ent.target_uptime = load_up + g_rsv_head_ent.delay_sec;
+            }
+          g_rsv_head_ent.boot_id = (uint16_t)(g_sat_flags.boot_count & 0xFFFFU);
+        }
+      if (g_rsv_head_ent.target_uptime > load_up)
+        {
+          rsv_bkp_save(g_rsv_head_ent.seq_id, g_rsv_head_ent.target_uptime - load_up);
+        }
     }
 
   uint32_t now_up = ant_uptime_sec();
-  uint32_t target = (g_rsv_head_ent.boot_id == (uint16_t)(g_sat_flags.boot_count & 0xFFFFU))
-                    ? g_rsv_head_ent.target_uptime
-                    : g_rsv_head_ent.delay_sec;
+  uint32_t target = g_rsv_head_ent.target_uptime;
 
   if (now_up < target)
     {
@@ -4857,6 +5019,7 @@ static void rsv_process_pending(void)
         {
           char rem_buf[32];
           g_rsv_last_log_up = now_up;
+          rsv_bkp_save(g_rsv_head_ent.seq_id, rem);
           rsv_format_duration(rem, rem_buf, sizeof(rem_buf));
           printf("[OBC_MAIN] [RSV] Pending #%lu (%s): runs after %s (%lu s left, target T+%lu s)\n",
                  (unsigned long)g_seek_ptr.read_index,
@@ -4870,6 +5033,7 @@ static void rsv_process_pending(void)
   struct rsv_entry_s exec_ent = g_rsv_head_ent;
   uint32_t exec_idx = g_seek_ptr.read_index;
   g_rsv_head_valid = false;
+  rsv_bkp_clear();
   g_seek_ptr.read_index++;
   g_seek_ptr.read_offset = g_seek_ptr.read_index * (uint32_t)sizeof(struct rsv_entry_s);
   seek_ptr_save();
@@ -7230,6 +7394,7 @@ int obc_main_main(int argc, char *argv[])
   bool first_telem = true;
   memset(&last_telem_ts, 0, sizeof(last_telem_ts));
   clock_gettime(CLOCK_MONOTONIC, &global_reset_ts);
+  sat_global_reset_bkp_init();
 
   /**************************************************************************
    * 10. Main OBC loop

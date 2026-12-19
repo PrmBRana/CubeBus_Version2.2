@@ -718,7 +718,7 @@ int main(void) {
                              b1_data[3] / 10,  (int)ABS(b1_data[3] % 10),
                              b1_data[4] / 10,  (int)ABS(b1_data[4] % 10));
 
-                    M0_Display_CW_Signal("CW1 (Voltages & Temperatures)", cfg->cwBeaconCallsign, cwBeaconlive_msg1, cw_cycle);
+                    M0_Display_CW_Signal("CW1 (V & T)", cfg->cwBeaconCallsign, cwBeaconlive_msg1, cw_cycle);
                     Satellite_Send_CW_Beacon(cw_cycle,
                                              "CW1",
                                              cfg->cwBeaconCallsign,
@@ -731,16 +731,17 @@ int main(void) {
                     uart1_printf("\r\n[M0+] CW1 DONE -> RX %lus\r\n",
                                  (unsigned long)(SAT_LISTEN_DURATION_MS / 1000UL));
                 } else {
-                    /* Format and transmit CW2 (Currents & Status Flags) */
+                    /* Format and transmit CW2 (Currents & Status Flags + WDT Reset Counter) */
                     snprintf(cwBeaconlive_msg2, sizeof(cwBeaconlive_msg2),
-                             "%s%d.%02dA %s%d.%02dA %s%d.%02dA %d %d",
+                             "%s%d.%02dA %s%d.%02dA %s%d.%02dA %d %d %d",
                              (b2_data[0] < 0) ? "-" : "", (int)ABS(b2_data[0] / 100), (int)ABS(b2_data[0] % 100),
                              (b2_data[1] < 0) ? "-" : "", (int)ABS(b2_data[1] / 100), (int)ABS(b2_data[1] % 100),
                              (b2_data[2] < 0) ? "-" : "", (int)ABS(b2_data[2] / 100), (int)ABS(b2_data[2] % 100),
                              (int)b2_data[3],
-                             (int)b2_data[4]);
+                             (int)b2_data[4],
+                             (int)g_wdt_reset_cnt);
 
-                    M0_Display_CW_Signal("CW2 (Currents & Status Flags)", cfg->cwBeaconCallsign, cwBeaconlive_msg2, cw_cycle);
+                    M0_Display_CW_Signal("CW2 (I & Flags)", cfg->cwBeaconCallsign, cwBeaconlive_msg2, cw_cycle);
                     Satellite_Send_CW_Beacon(cw_cycle,
                                              "CW2",
                                              cfg->cwBeaconCallsign,

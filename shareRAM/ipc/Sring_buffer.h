@@ -24,11 +24,12 @@
  * ------------------------------------------------------------ */
 #define IPC_RING_TX_BASE      0x20008300UL
 #define RING_TX_MAGIC         0x54585242UL  /* "TXRB" */
-#define RING_TX_DEPTH         4U            /* holds DEPTH-1 packets */
+#define RING_TX_DEPTH         8U            /* holds DEPTH-1 packets */
 #define TELEM_VALUE_COUNT     5U
 
 #define TELEM_ID_B1           1U
 #define TELEM_ID_B2           2U
+#define TELEM_ID_B2_EXT       3U            /* data[0] = watch_dog_reset_counter */
 
 struct tx_packet_s
 {

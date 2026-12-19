@@ -1306,6 +1306,8 @@ static uint16_t hk_crc16(const uint8_t *buf, uint16_t len)
     return crc;
 }
 
+int16_t g_wdt_reset_cnt = 0;
+
 bool Satellite_Drain_Telemetry(int16_t b1[5], int16_t b2[5])
 {
     struct tx_packet_s pkt;
@@ -1356,6 +1358,11 @@ bool Satellite_Drain_Telemetry(int16_t b1[5], int16_t b2[5])
                              b2[2] / 100, (int)ABS_VAL(b2[2] % 100),
                              (int)b2[3],
                              (int)b2[4]);
+            }
+            else if (pkt.id == TELEM_ID_B2_EXT)
+            {
+                got_new = true;
+                g_wdt_reset_cnt = pkt.data[0];
             }
         }
     }

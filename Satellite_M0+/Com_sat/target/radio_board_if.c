@@ -152,6 +152,26 @@ int32_t RBI_DeInit(void)
     return 0;
 }
 
+static inline void rbi_gpio_write(GPIO_TypeDef *port, uint16_t pin, GPIO_PinState state)
+{
+    if (state != GPIO_PIN_RESET)
+    {
+        port->BSRR = (uint32_t)pin;
+    }
+    else
+    {
+        port->BSRR = (uint32_t)pin << 16U;
+    }
+}
+
+static inline GPIO_PinState rbi_gpio_read(GPIO_TypeDef *port, uint16_t pin)
+{
+    return ((port->IDR & (uint32_t)pin) != 0U) ? GPIO_PIN_SET : GPIO_PIN_RESET;
+}
+
+/* Execute RF switch & PA power-on sequencing from SRAM (.RamFunc) so CPU2
+ * does not fetch instructions from Flash during PA/DC-DC turn-on transients. */
+__attribute__((section(".RamFunc"), noinline))
 int32_t RBI_ConfigRFSwitch(RBI_Switch_TypeDef Config)
 {
     /* Ensure GPIOA and GPIOC clocks are active in CPU2 domain */
@@ -186,21 +206,23 @@ int32_t RBI_ConfigRFSwitch(RBI_Switch_TypeDef Config)
          */
         s_tx_switch_config = RBI_SWITCH_RFO_LP5V;
 
-        HAL_GPIO_WritePin(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_RESET);
         for (volatile uint32_t i = 0; i < 12000; i++) { __NOP(); }
 
-        if (HAL_GPIO_ReadPin(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN) != GPIO_PIN_SET)
+        if (rbi_gpio_read(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN) != GPIO_PIN_SET)
         {
-            HAL_GPIO_WritePin(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN, GPIO_PIN_SET);
+            rbi_gpio_write(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN, GPIO_PIN_SET);
+            __DSB();
             for (volatile uint32_t i = 0; i < 240000; i++) { __NOP(); } /* ~20 ms */
         }
 
-        HAL_GPIO_WritePin(AMP_5V_EN_PORT, AMP_5V_EN_PIN,
-                          s_pa_enabled ? GPIO_PIN_SET : GPIO_PIN_RESET);
+        rbi_gpio_write(AMP_5V_EN_PORT, AMP_5V_EN_PIN,
+                       s_pa_enabled ? GPIO_PIN_SET : GPIO_PIN_RESET);
+        __DSB();
         for (volatile uint32_t i = 0; i < 60000; i++) { __NOP(); } /* ~5 ms bias */
 
-        HAL_GPIO_WritePin(FE_CTRL1_PORT, FE_CTRL1_PIN, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(FE_CTRL2_PORT, FE_CTRL2_PIN, GPIO_PIN_SET);
+        rbi_gpio_write(FE_CTRL1_PORT, FE_CTRL1_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(FE_CTRL2_PORT, FE_CTRL2_PIN, GPIO_PIN_SET);
         for (volatile uint32_t i = 0; i < 12000; i++) { __NOP(); }
         break;
 
@@ -215,23 +237,32 @@ int32_t RBI_ConfigRFSwitch(RBI_Switch_TypeDef Config)
          * 5. PA bias & switch settle delay (~200 us)
          */
         s_tx_switch_config = RBI_SWITCH_RFO_LP;
-        HAL_GPIO_WritePin(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(AMP_5V_EN_PORT, AMP_5V_EN_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(AMP_5V_EN_PORT, AMP_5V_EN_PIN, GPIO_PIN_RESET);
 
-        HAL_GPIO_WritePin(FE_CTRL1_PORT, FE_CTRL1_PIN, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(FE_CTRL2_PORT, FE_CTRL2_PIN, GPIO_PIN_SET);
+        rbi_gpio_write(FE_CTRL1_PORT, FE_CTRL1_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(FE_CTRL2_PORT, FE_CTRL2_PIN, GPIO_PIN_SET);
 
-        if (s_pa_enabled)
         {
-            HAL_GPIO_WritePin(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_SET);
-        }
-        else
-        {
-            HAL_GPIO_WritePin(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_RESET);
-        }
+            uint32_t primask = __get_PRIMASK();
+            __disable_irq();
+            if (s_pa_enabled)
+            {
+                rbi_gpio_write(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_SET);
+            }
+            else
+            {
+                rbi_gpio_write(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_RESET);
+            }
+            __DSB();
 
-        /* PA bias & RF switch settle delay (~200 us at 48 MHz) */
-        for (volatile uint32_t i = 0; i < 2500; i++) { __NOP(); }
+            /* PA bias & RF switch settle delay (~200 us at 48 MHz) */
+            for (volatile uint32_t i = 0; i < 2500; i++) { __NOP(); }
+            if (!primask)
+            {
+                __enable_irq();
+            }
+        }
         break;
 
     case RBI_SWITCH_RX:
@@ -250,11 +281,11 @@ int32_t RBI_ConfigRFSwitch(RBI_Switch_TypeDef Config)
             break;
         }
         s_tx_switch_config = RBI_SWITCH_RFO_LP;
-        HAL_GPIO_WritePin(AMP_5V_EN_PORT, AMP_5V_EN_PIN, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(FE_CTRL1_PORT, FE_CTRL1_PIN, GPIO_PIN_SET);
-        HAL_GPIO_WritePin(FE_CTRL2_PORT, FE_CTRL2_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(AMP_5V_EN_PORT, AMP_5V_EN_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(FE_CTRL1_PORT, FE_CTRL1_PIN, GPIO_PIN_SET);
+        rbi_gpio_write(FE_CTRL2_PORT, FE_CTRL2_PIN, GPIO_PIN_RESET);
 
         /* Settle delay (~50 us) */
         for (volatile uint32_t i = 0; i < 500; i++) { __NOP(); }
@@ -272,10 +303,10 @@ int32_t RBI_ConfigRFSwitch(RBI_Switch_TypeDef Config)
             break;
         }
         s_tx_switch_config = RBI_SWITCH_RFO_LP;
-        HAL_GPIO_WritePin(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(AMP_5V_EN_PORT, AMP_5V_EN_PIN, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_RESET);
-        HAL_GPIO_WritePin(GPIOC, FE_CTRL1_PIN | FE_CTRL2_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(DCDC_5V_EN_PORT, DCDC_5V_EN_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(AMP_5V_EN_PORT, AMP_5V_EN_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(AMP_3V3_EN_PORT, AMP_3V3_EN_PIN, GPIO_PIN_RESET);
+        rbi_gpio_write(GPIOC, FE_CTRL1_PIN | FE_CTRL2_PIN, GPIO_PIN_RESET);
         break;
     }
 

@@ -177,10 +177,7 @@ void HardFault_Handler_C(uint32_t *stack_frame)
         uart1_direct_puts("  R3  : 0x"); uart1_direct_hex32(stack_frame[3]); uart1_direct_puts("\r\n");
         uart1_direct_puts("  R12 : 0x"); uart1_direct_hex32(stack_frame[4]); uart1_direct_puts("\r\n");
     }
-    while (1)
-    {
-        __NOP();
-    }
+    NVIC_SystemReset();
 }
 
 __attribute__((naked)) void HardFault_Handler(void)

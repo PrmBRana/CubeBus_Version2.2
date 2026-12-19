@@ -245,6 +245,7 @@ void     IPCC_Handshake(void);
 #define CAM_TOTAL_CHUNKS     69U
 
 bool Satellite_Drain_Telemetry(int16_t b1[5], int16_t b2[5]); /* true = new live data from M4 */
+extern int16_t g_wdt_reset_cnt;
 void Satellite_Send_HK_Combined_Packet(const int16_t b1[5], const int16_t b2[5]);
 void Satellite_Send_Flash_Chunk(uint16_t pkt_idx, uint16_t total_pkts, uint32_t flash_addr, uint8_t status, const uint8_t data[FLASH_DATA_LEN]);
 void Satellite_Handle_Flash_Read(uint32_t start_addr, uint16_t num_pkts);
