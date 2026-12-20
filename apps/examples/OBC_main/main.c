@@ -540,9 +540,12 @@ static void perform_telemetry_cycle(void)
       usleep(5000);
     }
 
-  if (ret > 0)
+  static uint8_t s_adc1_null_streak = 0U;
+
+  if (ret > 0 && !adc_data_is_null(adc1_data, ADS7953_CHANNELS))
     {
       adc1_read_ok = true;
+      s_adc1_null_streak = 0U;
 
       /* Gate TOTAL_SOLAR_V (CH01) to 0 when all individual solar panels
        * (SP5..SP2, CH03..CH07) are dark/disconnected so EPS ~4V bus
@@ -565,7 +568,7 @@ static void perform_telemetry_cycle(void)
 
       display_adc1_telemetry(adc1_data);
 
-      if (!adc_data_is_null(adc1_data, ADS7953_CHANNELS))
+      if (true)
         {
           float batt_v = convert_channel(adc1_data[0], &g_adc1_cfg[0], NULL, NULL);
           uint32_t prev_mode = sat_get_power_mode();
@@ -603,7 +606,7 @@ static void perform_telemetry_cycle(void)
           sat_set_power_mode(new_mode, (uint32_t)(batt_v * 1000.0f));
           if (new_mode != prev_mode)
             {
-              const char *mname = (new_mode == SAT_POWER_MODE_NORMAL) ? "NORMAL (>3.74V rec / >3.66V)" :
+              const char *mname = (new_mode == SAT_POWER_MODE_NORMAL) ? "NORMAL (>3.74V)" :
                                   (new_mode == SAT_POWER_MODE_SAFE)   ? "SAFE (3.48-3.74V)" :
                                                                         "CRITICAL (<3.48V)";
               printf("[OBC_MAIN] [POWER_MODE] Transition -> %s (V_bat=%.2f V)\n",
@@ -613,8 +616,25 @@ static void perform_telemetry_cycle(void)
     }
   else
     {
-      printf("[OBC_MAIN] ERROR: Failed to read ADC1 (%s), ret=%d\n",
-             ADC1_DEVPATH, ret);
+      if (s_adc1_null_streak < 255U)
+        {
+          s_adc1_null_streak++;
+        }
+      if (ret > 0)
+        {
+          printf("[OBC_MAIN] WARNING: ADC1 returned null data (streak=%u)\n",
+                 (unsigned)s_adc1_null_streak);
+        }
+      else
+        {
+          printf("[OBC_MAIN] ERROR: Failed to read ADC1 (%s), ret=%d (streak=%u)\n",
+                 ADC1_DEVPATH, ret, (unsigned)s_adc1_null_streak);
+        }
+      if (s_adc1_null_streak >= 3U && sat_get_power_mode() == SAT_POWER_MODE_NORMAL)
+        {
+          sat_set_power_mode(SAT_POWER_MODE_SAFE, 0U);
+          printf("[OBC_MAIN] [POWER_MODE] Transition -> SAFE (3 consecutive ADC1 null reads)\n");
+        }
     }
 
   /**************************************************************************
@@ -5060,6 +5080,24 @@ static void rsv_process_pending(void)
       uint32_t now_up = ant_uptime_sec();
       if (now_up >= rent->target_uptime)
         {
+          if (sat_get_power_mode() != SAT_POWER_MODE_NORMAL)
+            {
+              if ((now_up - rent->target_uptime) < 7200UL)
+                {
+                  if (now_up != g_rsv_last_log_up && (now_up - g_rsv_last_log_up) >= 60U)
+                    {
+                      g_rsv_last_log_up = now_up;
+                      printf("[OBC_MAIN] [RSV] Deferred RAM #%lu (%s): waiting for NORMAL power mode\n",
+                             (unsigned long)rent->seq_id, rsv_cmd_name(rent->cmd));
+                    }
+                  return;
+                }
+              printf("[OBC_MAIN] [RSV] Expired RAM #%lu (%s): >2h in low power -> dropping\n",
+                     (unsigned long)rent->seq_id, rsv_cmd_name(rent->cmd));
+              g_rsv_ram_head = (uint8_t)((g_rsv_ram_head + 1U) % RSV_RAM_FALLBACK_CAP);
+              g_rsv_ram_count--;
+              return;
+            }
           struct rsv_entry_s exec_ent = *rent;
           g_rsv_ram_head = (uint8_t)((g_rsv_ram_head + 1U) % RSV_RAM_FALLBACK_CAP);
           g_rsv_ram_count--;
@@ -5174,16 +5212,28 @@ static void rsv_process_pending(void)
       return;
     }
 
-  /* Defer execution if battery is not in NORMAL mode so queued mission isn't lost */
+  /* Defer execution if battery is not in NORMAL mode (expire after 2h so queue never stalls) */
   if (sat_get_power_mode() != SAT_POWER_MODE_NORMAL)
     {
-      if (now_up != g_rsv_last_log_up && (now_up - g_rsv_last_log_up) >= 60U)
+      if ((now_up - target) < 7200UL)
         {
-          g_rsv_last_log_up = now_up;
-          printf("[OBC_MAIN] [RSV] Deferred #%lu (%s): waiting for NORMAL power mode\n",
-                 (unsigned long)g_seek_ptr.read_index,
-                 rsv_cmd_name(g_rsv_head_ent.cmd));
+          if (now_up != g_rsv_last_log_up && (now_up - g_rsv_last_log_up) >= 60U)
+            {
+              g_rsv_last_log_up = now_up;
+              printf("[OBC_MAIN] [RSV] Deferred #%lu (%s): waiting for NORMAL power mode\n",
+                     (unsigned long)g_seek_ptr.read_index,
+                     rsv_cmd_name(g_rsv_head_ent.cmd));
+            }
+          return;
         }
+      printf("[OBC_MAIN] [RSV] Expired #%lu (%s): >2h in low power -> dropping\n",
+             (unsigned long)g_seek_ptr.read_index,
+             rsv_cmd_name(g_rsv_head_ent.cmd));
+      g_rsv_head_valid = false;
+      rsv_bkp_clear();
+      g_seek_ptr.read_index++;
+      g_seek_ptr.read_offset = g_seek_ptr.read_index * (uint32_t)sizeof(struct rsv_entry_s);
+      seek_ptr_save();
       return;
     }
 
@@ -6312,7 +6362,7 @@ static void process_ground_commands(void)
           }
         if (cur_pwr_mode == SAT_POWER_MODE_SAFE && !is_ping_cmd)
           {
-            printf("[OBC_MAIN] [SAFE MODE 3.48-3.66V] Only CW/Ping allowed -> NACK\n");
+            printf("[OBC_MAIN] [SAFE MODE 3.48-3.74V] Only CW/Ping allowed -> NACK\n");
             SHARED_FLASH_REQ->seq = 0;
             ipcc_m4_send(IPCC_CH_COMMAND);
             return;
