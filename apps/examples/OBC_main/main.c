@@ -4838,6 +4838,7 @@ static void seek_ptr_reset_ram(void)
   g_seek_ptr.total_entries = 0;
   g_seek_ptr_loaded        = true;
   g_rsv_head_valid         = false;
+  rsv_bkp_clear();
 }
 
 static void seek_ptr_save(void)
@@ -5114,8 +5115,10 @@ static void rsv_process_pending(void)
                   if (now_up != g_rsv_last_log_up && (now_up - g_rsv_last_log_up) >= 60U)
                     {
                       g_rsv_last_log_up = now_up;
-                      printf("[OBC_MAIN] [RSV] Deferred RAM #%lu (%s): waiting for NORMAL power mode\n",
-                             (unsigned long)rent->seq_id, rsv_cmd_name(rent->cmd));
+                      printf("[OBC_MAIN] [RSV] Deferred RAM #%lu (%s): waiting for NORMAL power mode (mode=%lu, V_bat=%lu mV)\n",
+                             (unsigned long)rent->seq_id, rsv_cmd_name(rent->cmd),
+                             (unsigned long)sat_get_power_mode(),
+                             (unsigned long)sat_get_batt_mv());
                     }
                   return;
                 }
@@ -5247,9 +5250,11 @@ static void rsv_process_pending(void)
           if (now_up != g_rsv_last_log_up && (now_up - g_rsv_last_log_up) >= 60U)
             {
               g_rsv_last_log_up = now_up;
-              printf("[OBC_MAIN] [RSV] Deferred #%lu (%s): waiting for NORMAL power mode\n",
+              printf("[OBC_MAIN] [RSV] Deferred #%lu (%s): waiting for NORMAL power mode (mode=%lu, V_bat=%lu mV)\n",
                      (unsigned long)g_seek_ptr.read_index,
-                     rsv_cmd_name(g_rsv_head_ent.cmd));
+                     rsv_cmd_name(g_rsv_head_ent.cmd),
+                     (unsigned long)sat_get_power_mode(),
+                     (unsigned long)sat_get_batt_mv());
             }
           return;
         }
@@ -7619,8 +7624,6 @@ int obc_main_main(int argc, char *argv[])
 
       if (!sat_is_downlink_active() && !g_camera_capture_active)
         {
-          rsv_process_pending();
-
           struct timespec now_ts;
           clock_gettime(CLOCK_MONOTONIC, &now_ts);
 
@@ -7633,6 +7636,8 @@ int obc_main_main(int argc, char *argv[])
               printf("[TELEMETRY] Acquisition cycle completed, next in %d s\n",
                      TELEMETRY_INTERVAL_SEC);
             }
+
+          rsv_process_pending();
         }
 
       /**********************************************************************
