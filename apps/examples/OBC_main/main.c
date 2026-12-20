@@ -3886,6 +3886,11 @@ static void sat_global_reset_bkp_init(void)
       g_global_reset_last_log_sec     = 0UL;
       WL55_TAMP_BKP4R = 0UL;
       WL55_TAMP_BKP3R = GLOBAL_RST_BKP_MAGIC;
+      printf("[OBC_MAIN] [GLOBAL_RESET] 24h Timer started: 00h 00m 00s elapsed (24h 00m 00s left) | ANT_DEPLOY=%u/%lu ANT_FLAG=%u WDT_RST=%u\n",
+             (unsigned)g_sat_flags.ant_deploy_count,
+             (unsigned long)ANT_DEPLOY_MAX_ATTEMPTS,
+             ((g_sat_flags.status_flags & SAT_STATUS_ANT_DEPLOYED) != 0UL) ? 1U : 0U,
+             (unsigned)g_sat_flags.wdt_reset_cnt);
     }
 }
 
