@@ -7288,7 +7288,7 @@ int obc_main_main(int argc, char *argv[])
   printf("  OBC Main: Dual ADS7953 & IMU Telemetry Producer\n");
   printf("  ADC 1 (/dev/adc0): CH00-CH07 Voltage | CH08-CH15 Temp\n");
   printf("  ADC 2 (/dev/adc1): Current Sensors\n");
-  printf("  ADC2 NC: CH00, CH04, CH07, CH12\n");
+  printf("  ADC2 NC: CH00, CH04, CH07\n");
   printf("  IMU SPI2: IAM-20380/HT Gyro NSS4\n");
   printf("  IMU SPI2: MMC5983MA Mag NSS3\n");
   printf("  Magnetometer units: microtesla (uT), packed x10\n");
