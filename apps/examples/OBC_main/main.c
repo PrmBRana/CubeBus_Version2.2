@@ -3145,12 +3145,8 @@ static void obc_log_partition_sizes(bool write_file)
       int mret = mount(p->dev_path, p->mnt_path, "littlefs", 0, "autoformat");
       if (mret == 0)
         {
-          /* Unmount non-HK partitions after stat to preserve CPU1 SRAM heap */
-          if (p->base_addr != FLASH_PART_HK1_ADDR &&
-              p->base_addr != FLASH_PART_HK2_ADDR)
-            {
-              need_umount = true;
-            }
+          /* Unmount after stat so CPU1 SRAM heap stays free (single active mount policy) */
+          need_umount = true;
         }
 
       if (mret == 0 || errno == EBUSY || errno == EEXIST || errno == ENOTDIR)
@@ -4872,6 +4868,8 @@ static void seek_ptr_load_once(void)
     }
 
   storage_rb_flush();
+  umount("/mnt/hk1");
+  umount("/mnt/hk2");
   bool seek_valid = false;
   if (ensure_named_partition_mounted("/dev/seek_ptr", "/mnt/seek_ptr") >= 0)
     {
@@ -4888,16 +4886,20 @@ static void seek_ptr_load_once(void)
             }
           close(fd);
         }
+      else if (errno != ENOENT)
+        {
+          printf("[OBC_MAIN] [RSV] WARN: open(/mnt/seek_ptr/seek.bin) failed (errno=%d)\n", errno);
+        }
       umount("/mnt/seek_ptr");
     }
 
   /* Ensure total_entries matches actual rsv.bin size if rsv.bin exists */
   if (ensure_named_partition_mounted("/dev/rsv_table", "/mnt/rsv_table") >= 0)
     {
-      g_seek_ptr_loaded = true;
       int fd = open("/mnt/rsv_table/rsv.bin", O_RDONLY);
       if (fd >= 0)
         {
+          g_seek_ptr_loaded = true;
           off_t fsz = lseek(fd, 0, SEEK_END);
           if (fsz >= 0)
             {
@@ -4914,6 +4916,14 @@ static void seek_ptr_load_once(void)
                 }
             }
           close(fd);
+        }
+      else if (errno == ENOENT)
+        {
+          g_seek_ptr_loaded = true;
+        }
+      else
+        {
+          printf("[OBC_MAIN] [RSV] WARN: open(/mnt/rsv_table/rsv.bin) failed (errno=%d)\n", errno);
         }
       umount("/mnt/rsv_table");
     }
