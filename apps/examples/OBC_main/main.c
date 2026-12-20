@@ -218,6 +218,11 @@ static int16_t g_last_b2_ibat = 0;
 
 /* Telemetry packing scales */
 
+/* Stored HK packets: disconnected / out-of-range / faulted temperature
+ * channels are packed as INT16_MIN (-32768) instead of 0.0 C so they are
+ * never confused with a real 0.0 C reading. */
+#define TEMP_INVALID_I16    INT16_MIN
+
 #define MAG_PACKET_SCALE    10.0f
 #define GYRO_PACKET_SCALE   100.0f
 
@@ -1287,6 +1292,13 @@ static int send_telemetry_to_ringbuffer(
 
       env_adc1.pkt.adc1.data[ch] =
         pack_i16(val * 100.0f);
+
+      if ((g_adc1_cfg[ch].type == CHANNEL_TYPE_TEMP ||
+           g_adc1_cfg[ch].type == CHANNEL_TYPE_TEMP_LMT84) &&
+          status != STATUS_ACTIVE_OK)
+        {
+          env_adc1.pkt.adc1.data[ch] = TEMP_INVALID_I16;
+        }
     }
 
   env_adc1.pkt.adc1.footer =

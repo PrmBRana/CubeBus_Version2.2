@@ -71,8 +71,6 @@
 #define ERASE_64KB        0xD8       /* 64KB Block Erase command          */
 #define ERASE_ALL         0xC7       /* Chip Erase command (128MB erase)  */
 #define Die_erase          0xC4      /* Die Erase command (64MB erase)    */
-
-#define HK_Download_Cmd 53 01 1D D1 F2
 /****************************************************************************
  * Forward Declarations
  ****************************************************************************/
@@ -246,7 +244,7 @@ static int erase_flash_4kb(FAR struct spi_dev_s *spi, uint32_t address)
   uint8_t cmd[5];
   uint8_t status;
   int count = 0;
-  const int max_retries_4kb = 500; /* 500 tries * 10ms = 5000 ms total */
+  const int max_retries_4kb = 5000; /* 5000 tries * 1 ms = 5000 ms total */
 
   cmd[0] = 0x21;                   /* 0x21: 4-Byte 4KB Subsector Erase */
   cmd[1] = (address >> 24) & 0xFF; /* Address byte 1 (MSB) */
@@ -285,7 +283,7 @@ static int erase_flash_4kb(FAR struct spi_dev_s *spi, uint32_t address)
     }
 
   printf("RESULT: [PASS] 4KB Erase completed in %d iterations (~%d ms)!\n",
-         count, count * 10);
+         count, count);
   return OK;
 }
 
@@ -868,15 +866,15 @@ static int littlefs_hardware_test(void)
   printf("Mounting LittleFS...\n");
 
   /* ======================================================================= */
-  /* PART 1: TEST DIE 0 (Housekeeping - /dev/hk)                             */
+  /* PART 1: TEST DIE 0 (Housekeeping - /dev/hk1)                            */
   /* ======================================================================= */
 
   printf("\n--- Testing Die 0 (Housekeeping) ---\n");
 
-  ret = mount_drive("/dev/hk", "/mnt/hk");
+  ret = mount_drive("/dev/hk1", "/mnt/hk1");
   if (ret != OK)
     {
-      printf("Failed to mount /dev/hk!\n");
+      printf("Failed to mount /dev/hk1!\n");
       return EXIT_FAILURE;
     }
 
@@ -884,38 +882,38 @@ static int littlefs_hardware_test(void)
    * write and verify a sample telemetry log line, then unmount:
    *
    *   const char *hk_data = "HK_LOG: Batt=4.1V, Temp=22C, SolarCurrent=1.2A, Status=NOMINAL";
-   *   write_file("/mnt/hk/telemetry.log", hk_data, strlen(hk_data));
+   *   write_file("/mnt/hk1/telemetry.log", hk_data, strlen(hk_data));
    *   memset(read_buf, 0, sizeof(read_buf));
-   *   read_file("/mnt/hk/telemetry.log", read_buf, sizeof(read_buf) - 1);
+   *   read_file("/mnt/hk1/telemetry.log", read_buf, sizeof(read_buf) - 1);
    *   printf("Die 0 Data Read: \"%s\"\n\n", read_buf);
-   *   unmount_drive("/mnt/hk");
+   *   unmount_drive("/mnt/hk1");
    */
 
   /* ======================================================================= */
-  /* PART 2: TEST DIE 1 (Camera - /dev/camera)                               */
+  /* PART 2: TEST DIE 1 (Camera - /dev/cam_rgb)                              */
   /* ======================================================================= */
 
   printf("\n--- Testing Die 1 (Camera Images) ---\n");
 
-  /* 1. Mount Die 1 to /mnt/camera */
-  ret = mount_drive("/dev/camera", "/mnt/camera");
+  /* 1. Mount Die 1 to /mnt/cam_rgb */
+  ret = mount_drive("/dev/cam_rgb", "/mnt/cam_rgb");
   if (ret != OK)
     {
-      printf("Failed to mount /dev/camera!\n");
+      printf("Failed to mount /dev/cam_rgb!\n");
       return EXIT_FAILURE;
     }
 
   /* 2. Write a dummy image file to Die 1 */
   const char *cam_data = "CAMERA_RAW_IMAGE: Width=640, Height=480, Format=RGB565, Frame=1";
-  write_file("/mnt/camera/frame001.raw", cam_data, strlen(cam_data));
+  write_file("/mnt/cam_rgb/frame001.raw", cam_data, strlen(cam_data));
 
   /* 3. Read it back from Die 1 */
   memset(read_buf, 0, sizeof(read_buf));
-  read_file("/mnt/camera/frame001.raw", read_buf, sizeof(read_buf) - 1);
+  read_file("/mnt/cam_rgb/frame001.raw", read_buf, sizeof(read_buf) - 1);
   printf("Die 1 Data Read: \"%s\"\n\n", read_buf);
 
   /* 4. Unmount Die 1 */
-  unmount_drive("/mnt/camera");
+  unmount_drive("/mnt/cam_rgb");
 
   return EXIT_SUCCESS;
 }
@@ -967,27 +965,27 @@ static int littlefs_read_hk1(void)
     "TEMP5",       "TEMP4",         "TEMP3",    "TEMP2"
   };
 
-  /* Auto-mount /dev/hk if not already mounted */
-  mount_drive("/dev/hk", "/mnt/hk");
+  /* Auto-mount /dev/hk1 if not already mounted */
+  mount_drive("/dev/hk1", "/mnt/hk1");
 
-  int fd = open("/mnt/hk/telemetry.bin", O_RDONLY);
+  int fd = open("/mnt/hk1/telemetry.bin", O_RDONLY);
   if (fd < 0)
     {
       if (errno == ENOENT)
         {
-          printf("[INFO] /mnt/hk/telemetry.bin does not exist yet.\n");
+          printf("[INFO] /mnt/hk1/telemetry.bin does not exist yet.\n");
           printf("[INFO] Please run 'launcher' first to record telemetry packets!\n");
         }
       else
         {
-          printf("ERROR: Cannot open /mnt/hk/telemetry.bin (errno=%d)\n", errno);
+          printf("ERROR: Cannot open /mnt/hk1/telemetry.bin (errno=%d)\n", errno);
         }
       return -errno;
     }
 
   uint32_t count = 0;
   ssize_t nread;
-  printf("\n======================= READING /mnt/hk/telemetry.bin (HK1) =======================\n");
+  printf("\n======================= READING /mnt/hk1/telemetry.bin (HK1) =======================\n");
   while ((nread = read(fd, rec, sizeof(rec))) == sizeof(rec))
     {
       count++;
@@ -998,13 +996,19 @@ static int littlefs_read_hk1(void)
       for (int i = 0; i < ADC1_CHANNELS_COUNT; i++)
         {
           const char *unit = (i < 8) ? "V" : "C";
+          if (i >= 8 && adc1[i] == INT16_MIN)
+            {
+              printf("  [%02d] %-15s : INVALID (disconnected / out of range)\n",
+                     i, names[i]);
+              continue;
+            }
           printf("  [%02d] %-15s : %6.2f %s   (Raw x100: %6d)\n",
                  i, names[i], (float)adc1[i] / 100.0f, unit, adc1[i]);
         }
     }
 
   close(fd);
-  printf("\n[TOTAL] Read %lu HK1 records from /mnt/hk/telemetry.bin\n", (unsigned long)count);
+  printf("\n[TOTAL] Read %lu HK1 records from /mnt/hk1/telemetry.bin\n", (unsigned long)count);
   return 0;
 }
 
@@ -1012,8 +1016,8 @@ static int littlefs_read_hk1(void)
  * Name: littlefs_read_hk2
  *
  * Description:
- *   Mount /dev/hk2 if needed and print every stored ADC2+IMU telemetry
- *   record in /mnt/hk2/telemetry.bin.
+ *   Mount /dev/hk1 if needed and print every stored ADC2+IMU telemetry
+ *   record in /mnt/hk1/telemetry.bin.
  ****************************************************************************/
 
 static int littlefs_read_hk2(void)
@@ -1026,27 +1030,27 @@ static int littlefs_read_hk2(void)
     "SP5_I",         "RAW_I",         "MISSION_3V3", "SPT_I"
   };
 
-  /* Auto-mount /dev/hk if not already mounted */
-  mount_drive("/dev/hk", "/mnt/hk");
+  /* Auto-mount /dev/hk1 if not already mounted */
+  mount_drive("/dev/hk1", "/mnt/hk1");
 
-  int fd = open("/mnt/hk/telemetry.bin", O_RDONLY);
+  int fd = open("/mnt/hk1/telemetry.bin", O_RDONLY);
   if (fd < 0)
     {
       if (errno == ENOENT)
         {
-          printf("[INFO] /mnt/hk/telemetry.bin does not exist yet.\n");
+          printf("[INFO] /mnt/hk1/telemetry.bin does not exist yet.\n");
           printf("[INFO] Please run 'launcher' first to record telemetry packets!\n");
         }
       else
         {
-          printf("ERROR: Cannot open /mnt/hk/telemetry.bin (errno=%d)\n", errno);
+          printf("ERROR: Cannot open /mnt/hk1/telemetry.bin (errno=%d)\n", errno);
         }
       return -errno;
     }
 
   uint32_t count = 0;
   ssize_t nread;
-  printf("\n======================= READING /mnt/hk/telemetry.bin (HK2) =======================\n");
+  printf("\n======================= READING /mnt/hk1/telemetry.bin (HK2) =======================\n");
   while ((nread = read(fd, rec, sizeof(rec))) == sizeof(rec))
     {
       count++;
@@ -1063,13 +1067,13 @@ static int littlefs_read_hk2(void)
       printf("  [GYRO] X: %6.2f dps | Y: %6.2f dps | Z: %6.2f dps   (x100: %d, %d, %d)\n",
              (float)imu[0] / 100.0f, (float)imu[1] / 100.0f, (float)imu[2] / 100.0f,
              imu[0], imu[1], imu[2]);
-      printf("  [MAG]  X: %6.3f G   | Y: %6.3f G   | Z: %6.3f G   (x100: %d, %d, %d)\n",
-             (float)imu[3] / 100.0f, (float)imu[4] / 100.0f, (float)imu[5] / 100.0f,
+      printf("  [MAG]  X: %6.1f uT  | Y: %6.1f uT  | Z: %6.1f uT  (x10: %d, %d, %d)\n",
+             (float)imu[3] / 10.0f, (float)imu[4] / 10.0f, (float)imu[5] / 10.0f,
              imu[3], imu[4], imu[5]);
     }
 
   close(fd);
-  printf("\n[TOTAL] Read %lu HK2 records from /mnt/hk/telemetry.bin\n", (unsigned long)count);
+  printf("\n[TOTAL] Read %lu HK2 records from /mnt/hk1/telemetry.bin\n", (unsigned long)count);
   return 0;
 }
 /*sends the HK1, HK2 and IMU data brust if command received*/
