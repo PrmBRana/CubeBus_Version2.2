@@ -4870,7 +4870,6 @@ static void seek_ptr_load_once(void)
     {
       return;
     }
-  g_seek_ptr_loaded = true;
 
   storage_rb_flush();
   bool seek_valid = false;
@@ -4895,6 +4894,7 @@ static void seek_ptr_load_once(void)
   /* Ensure total_entries matches actual rsv.bin size if rsv.bin exists */
   if (ensure_named_partition_mounted("/dev/rsv_table", "/mnt/rsv_table") >= 0)
     {
+      g_seek_ptr_loaded = true;
       int fd = open("/mnt/rsv_table/rsv.bin", O_RDONLY);
       if (fd >= 0)
         {
@@ -4987,6 +4987,7 @@ static bool rsv_enqueue_command(const uint8_t *cmd13, uint32_t delay_sec)
                   g_rsv_head_idx         = seq_id;
                   g_rsv_head_valid       = true;
                   g_rsv_last_log_up      = now_up;
+                  rsv_bkp_save(seq_id, delay_sec);
                 }
               g_seek_ptr.total_entries = seq_id + 1U;
               seek_ptr_save();
