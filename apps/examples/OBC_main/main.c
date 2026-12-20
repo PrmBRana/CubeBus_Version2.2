@@ -566,18 +566,36 @@ static void perform_telemetry_cycle(void)
 
       float batt_v = convert_channel(adc1_data[0], &g_adc1_cfg[0], NULL, NULL);
       uint32_t prev_mode = sat_get_power_mode();
-      uint32_t new_mode;
-      if (batt_v > 3.66f)
-        {
-          new_mode = SAT_POWER_MODE_NORMAL;
-        }
-      else if (batt_v >= 3.48f)
-        {
-          new_mode = SAT_POWER_MODE_SAFE;
-        }
-      else
+      uint32_t new_mode = prev_mode;
+      /* 80 mV hysteresis prevents mode flapping during RF TX voltage sag */
+      if (batt_v < 3.48f)
         {
           new_mode = SAT_POWER_MODE_CRITICAL;
+        }
+      else if (prev_mode == SAT_POWER_MODE_CRITICAL)
+        {
+          if (batt_v > 3.74f)
+            {
+              new_mode = SAT_POWER_MODE_NORMAL;
+            }
+          else if (batt_v > 3.56f)
+            {
+              new_mode = SAT_POWER_MODE_SAFE;
+            }
+        }
+      else if (prev_mode == SAT_POWER_MODE_SAFE)
+        {
+          if (batt_v > 3.74f)
+            {
+              new_mode = SAT_POWER_MODE_NORMAL;
+            }
+        }
+      else /* SAT_POWER_MODE_NORMAL */
+        {
+          if (batt_v < 3.66f)
+            {
+              new_mode = SAT_POWER_MODE_SAFE;
+            }
         }
       sat_set_power_mode(new_mode, (uint32_t)(batt_v * 1000.0f));
       if (new_mode != prev_mode)
@@ -2005,7 +2023,7 @@ static bool obc_kill_switch_control(bool enable)
          enable ? "ENABLED" : "DISABLED",
          status1, status2, ks_on,
          ks_on ? "OPERATIONAL" : "NOT_OPERATIONAL");
-  return true;
+  return (ks_on != 0U);
 }
 
 /* On command: first power ON PA0 (5V DC/DC) and PA12 (3.3V DC/DC), then trigger PC13 (MSN Board).
@@ -3010,7 +3028,8 @@ static int obc_umount_checked(const char *mnt)
   return -last_err;
 }
 
-static int ensure_named_partition_mounted(const char *dev, const char *mnt)
+static int ensure_named_partition_mounted_ex(const char *dev, const char *mnt,
+                                              bool trigger_wdt)
 {
   struct stat st;
   mkdir("/mnt", 0777);
@@ -3046,13 +3065,24 @@ static int ensure_named_partition_mounted(const char *dev, const char *mnt)
     {
       printf("[OBC_MAIN] ERROR: mount(%s -> %s) out of memory after 3 attempts (ENOMEM)\n",
              dev, mnt);
-      obc_trigger_wdt_reset("mount ENOMEM while reading/storing");
+      if (trigger_wdt)
+        {
+          obc_trigger_wdt_reset("mount ENOMEM while reading/storing");
+        }
       return -ENOMEM;
     }
   printf("[OBC_MAIN] ERROR: mount(%s -> %s) failed after 3 attempts (errno=%d) - preserving flash data (no forceformat)\n",
          dev, mnt, last_err);
-  obc_trigger_wdt_reset("mount failed while reading/storing");
+  if (trigger_wdt)
+    {
+      obc_trigger_wdt_reset("mount failed while reading/storing");
+    }
   return -last_err;
+}
+
+static int ensure_named_partition_mounted(const char *dev, const char *mnt)
+{
+  return ensure_named_partition_mounted_ex(dev, mnt, true);
 }
 
 static void obc_log_partition_sizes(bool write_file)
@@ -3406,7 +3436,7 @@ static bool sat_flags_read_external(struct sat_lifetime_flags_s *out)
 {
   bool ok = false;
 
-  if (ensure_named_partition_mounted(IMP_FLAGS_DEV, IMP_FLAGS_MNT) != 0)
+  if (ensure_named_partition_mounted_ex(IMP_FLAGS_DEV, IMP_FLAGS_MNT, false) != 0)
     {
       return false;
     }
@@ -3432,7 +3462,7 @@ static bool sat_flags_write_external(const struct sat_lifetime_flags_s *in)
 {
   bool ok = false;
 
-  if (ensure_named_partition_mounted(IMP_FLAGS_DEV, IMP_FLAGS_MNT) != 0)
+  if (ensure_named_partition_mounted_ex(IMP_FLAGS_DEV, IMP_FLAGS_MNT, false) != 0)
     {
       return false;
     }
@@ -3815,9 +3845,15 @@ void obc_ant_deploy_boot_check(void)
   g_sat_flags.boot_count++;
   g_sat_flags.status_flags |= (SAT_STATUS_BOOT_OK | SAT_STATUS_WDT_PB8_HIGH);
 
-  /* Count unexpected warm/WDT resets (backup magic preserved, not 24h reset) */
+  /* Count unexpected warm/WDT resets (backup magic preserved, not 24h or commanded reset) */
   wl55_bkp_domain_enable();
-  if (!is_24h_reset && (WL55_TAMP_BKP3R == GLOBAL_RST_BKP_MAGIC))
+  if (WL55_TAMP_BKP2R == 0x434D4452UL) /* "CMDR": commanded reset (53 01 DF FE 52) */
+    {
+      WL55_TAMP_BKP2R = 0UL;
+      printf("  Commanded Reset Detected : wdt_reset_cnt unchanged (%u)\n",
+             (unsigned)g_sat_flags.wdt_reset_cnt);
+    }
+  else if (!is_24h_reset && (WL55_TAMP_BKP3R == GLOBAL_RST_BKP_MAGIC))
     {
       if (g_sat_flags.wdt_reset_cnt < 0xFFFFU)
         {
@@ -4853,6 +4889,15 @@ static bool rsv_enqueue_command(const uint8_t *cmd13, uint32_t delay_sec)
   storage_rb_flush();
 
   uint32_t now_up = ant_uptime_sec();
+  /* Clamp reservation delay to 7 days and guard against uint32_t wrap */
+  if (delay_sec > 604800UL)
+    {
+      delay_sec = 604800UL;
+    }
+  if (delay_sec > (UINT32_MAX - now_up))
+    {
+      delay_sec = UINT32_MAX - now_up;
+    }
   char dur_buf[32];
   rsv_format_duration(delay_sec, dur_buf, sizeof(dur_buf));
 
@@ -4945,6 +4990,17 @@ static bool rsv_enqueue_command(const uint8_t *cmd13, uint32_t delay_sec)
 static bool rsv_execute_mission_cmd(const uint8_t *cmd13, bool send_ipcc_ack)
 {
   bool ok = false;
+  if (sat_get_power_mode() != SAT_POWER_MODE_NORMAL)
+    {
+      printf("[OBC_MAIN] [RSV] Skipping mission (power mode=%lu != NORMAL)\n",
+             (unsigned long)sat_get_power_mode());
+      if (send_ipcc_ack)
+        {
+          SHARED_FLASH_REQ->seq = 0;
+          ipcc_m4_send(IPCC_CH_COMMAND);
+        }
+      return false;
+    }
   bool is_real_cam_cap = is_camera_mission_cmd(cmd13);
 
   if (is_real_cam_cap)
@@ -6226,6 +6282,7 @@ static void process_ground_commands(void)
 
         bool is_ping_cmd = (rx_cmd.cmd[1] == CMD_TYPE_HK &&
                             rx_cmd.cmd[2] == 0x1D &&
+                            rx_cmd.cmd[3] == 0xD1 &&
                             rx_cmd.cmd[4] == 0xF5);
         uint32_t cur_pwr_mode = sat_get_power_mode();
 
@@ -6247,7 +6304,8 @@ static void process_ground_commands(void)
         if ((g_sat_flags.status_flags & SAT_STATUS_ANT_DEPLOYED) == 0UL &&
             !(rx_cmd.cmd[1] == CMD_TYPE_HK && rx_cmd.cmd[2] == 0xDE &&
               rx_cmd.cmd[3] == 0xEF &&
-              (rx_cmd.cmd[4] == 0xAA || rx_cmd.cmd[4] == 0xAB)))
+              (rx_cmd.cmd[4] == 0xAA || rx_cmd.cmd[4] == 0xAB)) &&
+            !(rx_cmd.cmd[1] == CMD_TYPE_HK && rx_cmd.cmd[2] == 0x1E))
           {
             printf("[OBC_MAIN] [ANT] Valid ground command received -> marking ANT_FLAG=1\n");
             obc_ant_set_flag_both(true);
@@ -6507,6 +6565,8 @@ static void process_ground_commands(void)
             printf("[T+%02lu:%02lu] [CMD] Rebooting M4 & M0+ now...\n",
                    (unsigned long)(up / 60UL), (unsigned long)(up % 60UL));
             fflush(stdout);
+            wl55_bkp_domain_enable();
+            WL55_TAMP_BKP2R = 0x434D4452UL; /* "CMDR": do not count as WDT reset */
             up_systemreset();
           }
         else if (rx_cmd.cmd[1] == CMD_TYPE_HK &&
@@ -7369,87 +7429,89 @@ int obc_main_main(int argc, char *argv[])
 
   if (g_spi2 == NULL)
     {
-      printf("[OBC_MAIN] ERROR: Failed to initialize SPI2 bus for IMU!\n");
-
-      return -1;
-    }
-
-  printf("[OBC_MAIN] SPI2 initialized successfully\n");
-
-  /**************************************************************************
-   * 4. Configure gyro
-   **************************************************************************/
-
-  g_gyro_cfg =
-    (struct iam20380_config_s)
-    {
-      .frequency     = GYRO_SPI_FREQ,
-      .mode          = SPIDEV_MODE0,
-      .bits          = 8,
-      .cs            = GYRO_CS_DEVID,
-      .reg_frequency = 1000000,
-    };
-
-  /**************************************************************************
-   * 5. Configure magnetometer
-   **************************************************************************/
-
-  g_mag_cfg =
-    (struct mmc5983ma_config_s)
-    {
-      .frequency = MAG_SPI_FREQ,
-      .mode      = SPIDEV_MODE0,
-      .bits      = 8,
-      .cs        = MAG_CS_DEVID,
-    };
-
-  /**************************************************************************
-   * 6. Probe gyro CS
-   **************************************************************************/
-
-  printf("[OBC_MAIN] Probing gyro chip select...\n");
-
-  gyro_probe_cs(g_spi2,
-                &g_gyro_cfg);
-
-  /**************************************************************************
-   * 7. Initialize gyro ONCE at startup
-   **************************************************************************/
-
-  printf("[OBC_MAIN] Initializing gyroscope...\n");
-
-  g_gyro_initialized =
-    init_gyro(g_spi2,
-              &g_gyro_cfg);
-
-  if (g_gyro_initialized)
-    {
-      printf("[OBC_MAIN] Gyroscope initialization successful\n");
+      printf("[OBC_MAIN] WARNING: Failed to initialize SPI2 bus for IMU -> continuing without IMU!\n");
+      g_gyro_initialized = false;
+      g_mag_initialized  = false;
     }
   else
     {
-      printf("[OBC_MAIN] WARNING: Gyroscope initialization failed\n");
-      printf("[OBC_MAIN] Telemetry thread will retry later\n");
-    }
+      printf("[OBC_MAIN] SPI2 initialized successfully\n");
 
-  /**************************************************************************
-   * 8. Initialize magnetometer ONCE at startup
-   **************************************************************************/
+      /**********************************************************************
+       * 4. Configure gyro
+       **********************************************************************/
 
-  printf("[OBC_MAIN] Initializing magnetometer...\n");
+      g_gyro_cfg =
+        (struct iam20380_config_s)
+        {
+          .frequency     = GYRO_SPI_FREQ,
+          .mode          = SPIDEV_MODE0,
+          .bits          = 8,
+          .cs            = GYRO_CS_DEVID,
+          .reg_frequency = 1000000,
+        };
 
-  g_mag_initialized =
-    init_mag(g_spi2,
-             &g_mag_cfg);
+      /**********************************************************************
+       * 5. Configure magnetometer
+       **********************************************************************/
 
-  if (g_mag_initialized)
-    {
-      printf("[OBC_MAIN] Magnetometer initialization successful\n");
-    }
-  else
-    {
-      printf("[OBC_MAIN] WARNING: Magnetometer initialization failed\n");
-      printf("[OBC_MAIN] Telemetry thread will retry later\n");
+      g_mag_cfg =
+        (struct mmc5983ma_config_s)
+        {
+          .frequency = MAG_SPI_FREQ,
+          .mode      = SPIDEV_MODE0,
+          .bits      = 8,
+          .cs        = MAG_CS_DEVID,
+        };
+
+      /**********************************************************************
+       * 6. Probe gyro CS
+       **********************************************************************/
+
+      printf("[OBC_MAIN] Probing gyro chip select...\n");
+
+      gyro_probe_cs(g_spi2,
+                    &g_gyro_cfg);
+
+      /**********************************************************************
+       * 7. Initialize gyro ONCE at startup
+       **********************************************************************/
+
+      printf("[OBC_MAIN] Initializing gyroscope...\n");
+
+      g_gyro_initialized =
+        init_gyro(g_spi2,
+                  &g_gyro_cfg);
+
+      if (g_gyro_initialized)
+        {
+          printf("[OBC_MAIN] Gyroscope initialization successful\n");
+        }
+      else
+        {
+          printf("[OBC_MAIN] WARNING: Gyroscope initialization failed\n");
+          printf("[OBC_MAIN] Telemetry thread will retry later\n");
+        }
+
+      /**********************************************************************
+       * 8. Initialize magnetometer ONCE at startup
+       **********************************************************************/
+
+      printf("[OBC_MAIN] Initializing magnetometer...\n");
+
+      g_mag_initialized =
+        init_mag(g_spi2,
+                 &g_mag_cfg);
+
+      if (g_mag_initialized)
+        {
+          printf("[OBC_MAIN] Magnetometer initialization successful\n");
+        }
+      else
+        {
+          printf("[OBC_MAIN] WARNING: Magnetometer initialization failed\n");
+          printf("[OBC_MAIN] Telemetry thread will retry later\n");
+        }
     }
 
   /**************************************************************************

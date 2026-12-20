@@ -557,25 +557,9 @@ static int mount_drive_ex(FAR const char *dev_path, FAR const char *mount_path,
           return -ENOMEM;
         }
 
-      printf("WARN: autoformat failed (errno=%d), trying forceformat...\n", err);
-
-      /* If unformatted, forceformat will format the partition cleanly */
-      ret = mount(dev_path, mount_path, "littlefs", 0, "forceformat");
-      if (ret < 0)
-        {
-          err = errno;
-          if (err == EBUSY || err == ENOTDIR || err == EEXIST)
-            {
-              if (already_mounted != NULL)
-                {
-                  *already_mounted = true;
-                }
-              return OK;
-            }
-
-          printf("ERROR: mount failed (ret=%d, errno=%d)\n", ret, err);
-          return -err;
-        }
+      printf("ERROR: autoformat mount %s failed (errno=%d) - preserving flash data (no forceformat)\n",
+             dev_path, err);
+      return -err;
     }
 
   printf("RESULT: [PASS] Drive %s mounted at %s!\n", dev_path, mount_path);
