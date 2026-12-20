@@ -1815,7 +1815,7 @@ static void flush_cam_write_buf_to_rb(uint32_t frame_id, uint8_t *write_buf,
 
 #define GLOBAL_RST_BKP_MAGIC            0x32344852UL /* "24HR" */
 #define GLOBAL_RST_BKP_SAVE_INTERVAL_S  10UL
-#define RSV_WDT_DOWNTIME_SEC            32U          /* 30s M0+ stall + ~2s NRST reboot */
+#define RSV_WDT_DOWNTIME_SEC            17U          /* 15s M0+ stall + ~2s NRST reboot */
 
 static void wl55_bkp_domain_enable(void)
 {
@@ -7280,8 +7280,6 @@ static bool gyro_probe_cs(FAR struct spi_dev_s *spi,
 
 int obc_main_main(int argc, char *argv[])
 {
-  int ret;
-
   (void)argc;
   (void)argv;
 
