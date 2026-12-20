@@ -4917,6 +4917,10 @@ static void seek_ptr_load_once(void)
         }
       umount("/mnt/rsv_table");
     }
+  printf("[OBC_MAIN] [RSV] Boot seek_ptr: read=%lu total=%lu (seek_valid=%d)\n",
+         (unsigned long)g_seek_ptr.read_index,
+         (unsigned long)g_seek_ptr.total_entries,
+         seek_valid ? 1 : 0);
 }
 
 static bool rsv_enqueue_command(const uint8_t *cmd13, uint32_t delay_sec)
