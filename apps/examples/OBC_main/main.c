@@ -46,6 +46,7 @@
 #include <nuttx/irq.h>
 
 #include <stdio.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -564,47 +565,50 @@ static void perform_telemetry_cycle(void)
 
       display_adc1_telemetry(adc1_data);
 
-      float batt_v = convert_channel(adc1_data[0], &g_adc1_cfg[0], NULL, NULL);
-      uint32_t prev_mode = sat_get_power_mode();
-      uint32_t new_mode = prev_mode;
-      /* 80 mV hysteresis prevents mode flapping during RF TX voltage sag */
-      if (batt_v < 3.48f)
+      if (!adc_data_is_null(adc1_data, ADS7953_CHANNELS))
         {
-          new_mode = SAT_POWER_MODE_CRITICAL;
-        }
-      else if (prev_mode == SAT_POWER_MODE_CRITICAL)
-        {
-          if (batt_v > 3.74f)
+          float batt_v = convert_channel(adc1_data[0], &g_adc1_cfg[0], NULL, NULL);
+          uint32_t prev_mode = sat_get_power_mode();
+          uint32_t new_mode = prev_mode;
+          /* 80 mV hysteresis prevents mode flapping during RF TX voltage sag */
+          if (batt_v < 3.48f)
             {
-              new_mode = SAT_POWER_MODE_NORMAL;
+              new_mode = SAT_POWER_MODE_CRITICAL;
             }
-          else if (batt_v > 3.56f)
+          else if (prev_mode == SAT_POWER_MODE_CRITICAL)
             {
-              new_mode = SAT_POWER_MODE_SAFE;
+              if (batt_v > 3.74f)
+                {
+                  new_mode = SAT_POWER_MODE_NORMAL;
+                }
+              else if (batt_v > 3.56f)
+                {
+                  new_mode = SAT_POWER_MODE_SAFE;
+                }
             }
-        }
-      else if (prev_mode == SAT_POWER_MODE_SAFE)
-        {
-          if (batt_v > 3.74f)
+          else if (prev_mode == SAT_POWER_MODE_SAFE)
             {
-              new_mode = SAT_POWER_MODE_NORMAL;
+              if (batt_v > 3.74f)
+                {
+                  new_mode = SAT_POWER_MODE_NORMAL;
+                }
             }
-        }
-      else /* SAT_POWER_MODE_NORMAL */
-        {
-          if (batt_v < 3.66f)
+          else /* SAT_POWER_MODE_NORMAL */
             {
-              new_mode = SAT_POWER_MODE_SAFE;
+              if (batt_v < 3.66f)
+                {
+                  new_mode = SAT_POWER_MODE_SAFE;
+                }
             }
-        }
-      sat_set_power_mode(new_mode, (uint32_t)(batt_v * 1000.0f));
-      if (new_mode != prev_mode)
-        {
-          const char *mname = (new_mode == SAT_POWER_MODE_NORMAL) ? "NORMAL (>3.66V)" :
-                              (new_mode == SAT_POWER_MODE_SAFE)   ? "SAFE (3.48-3.66V)" :
-                                                                    "CRITICAL (<3.48V)";
-          printf("[OBC_MAIN] [POWER_MODE] Transition -> %s (V_bat=%.2f V)\n",
-                 mname, (double)batt_v);
+          sat_set_power_mode(new_mode, (uint32_t)(batt_v * 1000.0f));
+          if (new_mode != prev_mode)
+            {
+              const char *mname = (new_mode == SAT_POWER_MODE_NORMAL) ? "NORMAL (>3.74V rec / >3.66V)" :
+                                  (new_mode == SAT_POWER_MODE_SAFE)   ? "SAFE (3.48-3.74V)" :
+                                                                        "CRITICAL (<3.48V)";
+              printf("[OBC_MAIN] [POWER_MODE] Transition -> %s (V_bat=%.2f V)\n",
+                     mname, (double)batt_v);
+            }
         }
     }
   else
@@ -1833,6 +1837,7 @@ static void flush_cam_write_buf_to_rb(uint32_t frame_id, uint8_t *write_buf,
 #define WL55_TAMP_BKP2R           (*(volatile uint32_t *)0x4000B108UL)
 #define WL55_TAMP_BKP3R           (*(volatile uint32_t *)0x4000B10CUL)
 #define WL55_TAMP_BKP4R           (*(volatile uint32_t *)0x4000B110UL)
+#define WL55_TAMP_BKP5R           (*(volatile uint32_t *)0x4000B114UL)
 
 #define GLOBAL_RST_BKP_MAGIC            0x32344852UL /* "24HR" */
 #define GLOBAL_RST_BKP_SAVE_INTERVAL_S  10UL
@@ -2022,7 +2027,7 @@ static bool obc_kill_switch_control(bool enable)
          enable ? "ENABLED" : "DISABLED",
          status1, status2, ks_on,
          ks_on ? "OPERATIONAL" : "NOT_OPERATIONAL");
-  return (ks_on != 0U);
+  return enable ? (ks_on != 0U) : (ks_on == 0U);
 }
 
 /* On command: first power ON PA0 (5V DC/DC) and PA12 (3.3V DC/DC), then trigger PC13 (MSN Board).
@@ -3846,9 +3851,9 @@ void obc_ant_deploy_boot_check(void)
 
   /* Count unexpected warm/WDT resets (backup magic preserved, not 24h or commanded reset) */
   wl55_bkp_domain_enable();
-  if (WL55_TAMP_BKP2R == 0x434D4452UL) /* "CMDR": commanded reset (53 01 DF FE 52) */
+  if (WL55_TAMP_BKP5R == 0x434D4452UL) /* "CMDR": commanded reset (53 01 DF FE 52) */
     {
-      WL55_TAMP_BKP2R = 0UL;
+      WL55_TAMP_BKP5R = 0UL;
       printf("  Commanded Reset Detected : wdt_reset_cnt unchanged (%u)\n",
              (unsigned)g_sat_flags.wdt_reset_cnt);
     }
@@ -5165,6 +5170,19 @@ static void rsv_process_pending(void)
                  (unsigned long)g_seek_ptr.read_index,
                  rsv_cmd_name(g_rsv_head_ent.cmd),
                  rem_buf, (unsigned long)rem, (unsigned long)target);
+        }
+      return;
+    }
+
+  /* Defer execution if battery is not in NORMAL mode so queued mission isn't lost */
+  if (sat_get_power_mode() != SAT_POWER_MODE_NORMAL)
+    {
+      if (now_up != g_rsv_last_log_up && (now_up - g_rsv_last_log_up) >= 60U)
+        {
+          g_rsv_last_log_up = now_up;
+          printf("[OBC_MAIN] [RSV] Deferred #%lu (%s): waiting for NORMAL power mode\n",
+                 (unsigned long)g_seek_ptr.read_index,
+                 rsv_cmd_name(g_rsv_head_ent.cmd));
         }
       return;
     }
@@ -6565,7 +6583,7 @@ static void process_ground_commands(void)
                    (unsigned long)(up / 60UL), (unsigned long)(up % 60UL));
             fflush(stdout);
             wl55_bkp_domain_enable();
-            WL55_TAMP_BKP2R = 0x434D4452UL; /* "CMDR": do not count as WDT reset */
+            WL55_TAMP_BKP5R = 0x434D4452UL; /* "CMDR": do not count as WDT reset */
             up_systemreset();
           }
         else if (rx_cmd.cmd[1] == CMD_TYPE_HK &&
