@@ -539,6 +539,23 @@ static void perform_telemetry_cycle(void)
     {
       adc1_read_ok = true;
 
+      /* Gate TOTAL_SOLAR_V (CH01) to 0 when all individual solar panels
+       * (SP5..SP2, CH03..CH07) are dark/disconnected so EPS ~4V bus
+       * back-feed does not report phantom solar voltage. */
+      bool any_sp_active = false;
+      for (int ch = 3; ch <= 7; ch++)
+        {
+          if (convert_channel(adc1_data[ch], &g_adc1_cfg[ch], NULL, NULL) > 0.0f)
+            {
+              any_sp_active = true;
+              break;
+            }
+        }
+      if (!any_sp_active)
+        {
+          adc1_data[1] = 0U;
+        }
+
       printf("[OBC_MAIN] ADC1 read successful: %d samples\n", ret);
 
       display_adc1_telemetry(adc1_data);
@@ -797,19 +814,13 @@ static int16_t pack_i16(float value)
  * Name: read_adc_chip
  ****************************************************************************/
 
-static uint16_t adc_median3(uint16_t a, uint16_t b, uint16_t c)
-{
-  if (a > b) { uint16_t t = a; a = b; b = t; }
-  if (b > c) { uint16_t t = b; b = c; c = t; }
-  if (a > b) { uint16_t t = a; a = b; b = t; }
-  return b;
-}
-
 static int read_adc_chip(const char *devpath,
                          uint16_t channels[ADS7953_CHANNELS])
 {
   struct adc_msg_s samples[ADS7953_CHANNELS];
-  uint16_t hist[ADS7953_CHANNELS][3];
+  uint32_t sum[ADS7953_CHANNELS];
+  uint16_t min_v[ADS7953_CHANNELS];
+  uint16_t max_v[ADS7953_CHANNELS];
   uint8_t  cnt[ADS7953_CHANNELS];
   ssize_t nbytes;
   int nsamples = 0;
@@ -817,8 +828,13 @@ static int read_adc_chip(const char *devpath,
   int ret;
 
   memset(channels, 0, sizeof(uint16_t) * ADS7953_CHANNELS);
-  memset(hist, 0, sizeof(hist));
+  memset(sum, 0, sizeof(sum));
   memset(cnt, 0, sizeof(cnt));
+  for (int ch = 0; ch < ADS7953_CHANNELS; ch++)
+    {
+      min_v[ch] = 0xFFFFU;
+      max_v[ch] = 0U;
+    }
 
   fd = open(devpath, O_RDONLY | O_NONBLOCK);
   if (fd < 0)
@@ -831,10 +847,11 @@ static int read_adc_chip(const char *devpath,
       return -err;
     }
 
-  /* Run 4 sweeps: discard sweep 0 (warmup), then take median-of-3 across
-   * sweeps 1..3 to eliminate single-frame SPI glitches and DC-DC ripple.
+  /* Run 9 sweeps: discard sweep 0 (warmup), then take an 8-sample trimmed
+   * mean (drop min & max, average middle 6) across sweeps 1..8 spaced by 1 ms
+   * to suppress SPI glitches, DC-DC switching ripple, and quantization noise.
    * Each sweep retries up to 3 times on transient SPI2/FIFO errors. */
-  for (int pass = 0; pass < 4; pass++)
+  for (int pass = 0; pass < 9; pass++)
     {
       int n = 0;
       for (int tries = 0; tries < 3; tries++)
@@ -862,16 +879,26 @@ static int read_adc_chip(const char *devpath,
 
       if (pass == 0)
         {
+          usleep(1000);
           continue; /* Discard warmup pass */
         }
 
       for (int i = 0; i < n; i++)
         {
           uint8_t ch = samples[i].am_channel;
-          if (ch < ADS7953_CHANNELS && cnt[ch] < 3)
+          if (ch < ADS7953_CHANNELS && cnt[ch] < 8)
             {
-              hist[ch][cnt[ch]++] = (uint16_t)(samples[i].am_data & 0x0FFF);
+              uint16_t v = (uint16_t)(samples[i].am_data & 0x0FFF);
+              sum[ch] += v;
+              if (v < min_v[ch]) min_v[ch] = v;
+              if (v > max_v[ch]) max_v[ch] = v;
+              cnt[ch]++;
             }
+        }
+
+      if (pass < 8)
+        {
+          usleep(1000);
         }
     }
 
@@ -879,17 +906,14 @@ static int read_adc_chip(const char *devpath,
     {
       if (cnt[ch] >= 3)
         {
-          channels[ch] = adc_median3(hist[ch][0], hist[ch][1], hist[ch][2]);
+          uint32_t trimmed = sum[ch] - min_v[ch] - max_v[ch];
+          uint32_t denom   = (uint32_t)(cnt[ch] - 2U);
+          channels[ch] = (uint16_t)((trimmed + (denom / 2U)) / denom);
           nsamples++;
         }
-      else if (cnt[ch] == 2)
+      else if (cnt[ch] > 0)
         {
-          channels[ch] = (uint16_t)(((uint32_t)hist[ch][0] + hist[ch][1]) / 2U);
-          nsamples++;
-        }
-      else if (cnt[ch] == 1)
-        {
-          channels[ch] = hist[ch][0];
+          channels[ch] = (uint16_t)(sum[ch] / cnt[ch]);
           nsamples++;
         }
     }
@@ -2959,19 +2983,27 @@ static const struct flash_part_desc_s g_flash_parts[] =
 
 static int obc_umount_checked(const char *mnt)
 {
-  int uret = umount(mnt);
-  if (uret < 0 && errno != ENOENT && errno != EINVAL)
+  int last_err = 0;
+  for (int attempt = 0; attempt < 3; attempt++)
     {
-      usleep(20000);
-      uret = umount(mnt);
-      if (uret < 0 && errno != ENOENT && errno != EINVAL)
+      int uret = umount(mnt);
+      if (uret == 0 || errno == ENOENT || errno == EINVAL)
         {
-          printf("[OBC_MAIN] ERROR: umount(%s) failed (errno=%d)\n", mnt, errno);
-          obc_trigger_wdt_reset("unmount failed while reading/storing");
-          return -errno;
+          return 0;
+        }
+      last_err = errno;
+      printf("[OBC_MAIN] WARN: umount(%s) attempt %d/3 failed (errno=%d)\n",
+             mnt, attempt + 1, last_err);
+      if (attempt < 2)
+        {
+          usleep(20000);
         }
     }
-  return 0;
+
+  printf("[OBC_MAIN] ERROR: umount(%s) failed after 3 attempts (errno=%d)\n",
+         mnt, last_err);
+  obc_trigger_wdt_reset("unmount failed while reading/storing");
+  return -last_err;
 }
 
 static int ensure_named_partition_mounted(const char *dev, const char *mnt)
@@ -2983,38 +3015,40 @@ static int ensure_named_partition_mounted(const char *dev, const char *mnt)
       mkdir(mnt, 0777);
     }
 
-  int ret = mount(dev, mnt, "littlefs", 0, "autoformat");
-  if (ret < 0 && errno != EBUSY && errno != EEXIST && errno != ENOTDIR)
+  int last_err = 0;
+  for (int attempt = 0; attempt < 3; attempt++)
     {
-      /* Flush storage daemon, sweep-unmount any active LittleFS mounts, and retry once */
-      storage_rb_flush();
-      for (size_t i = 0; i < sizeof(g_flash_parts) / sizeof(g_flash_parts[0]); i++)
-        {
-          umount(g_flash_parts[i].mnt_path);
-        }
-      usleep(20000);
-      ret = mount(dev, mnt, "littlefs", 0, "autoformat");
-    }
-
-  if (ret < 0)
-    {
-      int err = errno;
-      if (err == EBUSY || err == EEXIST || err == ENOTDIR)
+      int ret = mount(dev, mnt, "littlefs", 0, "autoformat");
+      if (ret == 0 || errno == EBUSY || errno == EEXIST || errno == ENOTDIR)
         {
           return 0;
         }
-      if (err == ENOMEM)
+      last_err = errno;
+      printf("[OBC_MAIN] WARN: mount(%s -> %s) attempt %d/3 failed (errno=%d)\n",
+             dev, mnt, attempt + 1, last_err);
+      if (attempt < 2)
         {
-          printf("[OBC_MAIN] ERROR: mount(%s -> %s) out of memory (ENOMEM)\n", dev, mnt);
-          obc_trigger_wdt_reset("mount ENOMEM while reading/storing");
-          return -ENOMEM;
+          /* Flush storage daemon, sweep-unmount any active LittleFS mounts, and retry */
+          storage_rb_flush();
+          for (size_t i = 0; i < sizeof(g_flash_parts) / sizeof(g_flash_parts[0]); i++)
+            {
+              umount(g_flash_parts[i].mnt_path);
+            }
+          usleep(20000);
         }
-      printf("[OBC_MAIN] ERROR: mount(%s -> %s) failed (errno=%d) - preserving flash data (no forceformat)\n",
-             dev, mnt, err);
-      obc_trigger_wdt_reset("mount failed while reading/storing");
-      return -err;
     }
-  return 0;
+
+  if (last_err == ENOMEM)
+    {
+      printf("[OBC_MAIN] ERROR: mount(%s -> %s) out of memory after 3 attempts (ENOMEM)\n",
+             dev, mnt);
+      obc_trigger_wdt_reset("mount ENOMEM while reading/storing");
+      return -ENOMEM;
+    }
+  printf("[OBC_MAIN] ERROR: mount(%s -> %s) failed after 3 attempts (errno=%d) - preserving flash data (no forceformat)\n",
+         dev, mnt, last_err);
+  obc_trigger_wdt_reset("mount failed while reading/storing");
+  return -last_err;
 }
 
 static void obc_log_partition_sizes(bool write_file)
@@ -4419,10 +4453,29 @@ static bool stream_raw_partition_from_flash(const struct flash_part_desc_s *part
       return false;
     }
 
-  int fd = open(part->file_path, O_RDONLY);
+  int fd = -1;
+  int err = 0;
+  for (int attempt = 0; attempt < 3; attempt++)
+    {
+      fd = open(part->file_path, O_RDONLY);
+      if (fd >= 0)
+        {
+          break;
+        }
+      err = errno;
+      if (err != ENOMEM)
+        {
+          break;
+        }
+      printf("[OBC_MAIN] [FLASH PART %s] open ENOMEM attempt %d/3\n",
+             part->name, attempt + 1);
+      if (attempt < 2)
+        {
+          usleep(20000);
+        }
+    }
   if (fd < 0)
     {
-      int err = errno;
       printf("[OBC_MAIN] [FLASH PART %s] No data file %s (errno=%d)\n",
              part->name, part->file_path, err);
       obc_umount_checked(part->mnt_path);

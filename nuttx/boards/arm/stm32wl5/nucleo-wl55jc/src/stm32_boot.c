@@ -239,7 +239,7 @@ static inline void stm32wl5_ext_wdt_kick(void)
 #define M0_HB_MAGIC_ADDR        0x20008040UL
 #define M0_HB_COUNT_ADDR        0x20008044UL
 #define M0_HB_MAGIC_VAL         0x4D304842UL /* "M0HB" */
-#define M0_HB_STALL_TICKS       60U          /* 60 x 500 ms = 30 s stall threshold */
+#define M0_HB_STALL_TICKS       30U          /* 30 x 500 ms = 15 s stall threshold */
 
 /* Shared SRAM2 flag to request immediate WDT reset from OBC_main */
 #define OBC_WDT_RST_MAGIC_ADDR  0x20008048UL
@@ -278,7 +278,7 @@ static int stm32wl5_ext_wdt_task(int argc, char *argv[])
           else if (++stall_ticks >= M0_HB_STALL_TICKS)
             {
               syslog(LOG_ERR,
-                     "[WDT] CPU2 (M0+) stalled for 30s! Stopping PB8 kick for recovery reset...\n");
+                     "[WDT] CPU2 (M0+) stalled for 15s! Stopping PB8 kick for recovery reset...\n");
               nxsig_usleep(3000000); /* Allow external 1.6 s hardware WDT to reset first */
               up_systemreset();      /* Bench fallback if external WDT IC is unpopulated */
             }

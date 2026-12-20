@@ -124,17 +124,29 @@ static void storage_close_and_unmount_locked(void)
   if (g_active_part < STORAGE_PART_COUNT)
     {
       const char *mnt = g_storage_parts[g_active_part].mnt_path;
-      int uret = umount(mnt);
-      if (uret < 0 && errno != ENOENT && errno != EINVAL)
+      int last_err = 0;
+      bool unmounted = false;
+      for (int attempt = 0; attempt < 3; attempt++)
         {
-          usleep(20000);
-          uret = umount(mnt);
-          if (uret < 0 && errno != ENOENT && errno != EINVAL)
+          int uret = umount(mnt);
+          if (uret == 0 || errno == ENOENT || errno == EINVAL)
             {
-              printf("[STORAGE] ERROR: umount(%s) failed (errno=%d) while storing!\n",
-                     mnt, errno);
-              obc_trigger_wdt_reset("unmount failed while storing");
+              unmounted = true;
+              break;
             }
+          last_err = errno;
+          printf("[STORAGE] WARN: umount(%s) attempt %d/3 failed (errno=%d)\n",
+                 mnt, attempt + 1, last_err);
+          if (attempt < 2)
+            {
+              usleep(20000);
+            }
+        }
+      if (!unmounted)
+        {
+          printf("[STORAGE] ERROR: umount(%s) failed after 3 attempts (errno=%d) while storing!\n",
+                 mnt, last_err);
+          obc_trigger_wdt_reset("unmount failed while storing");
         }
       g_active_part = STORAGE_PART_NONE;
       g_active_written = 0;
@@ -224,11 +236,25 @@ static int storage_open_append_aligned_locked(const struct storage_part_desc_s *
   off_t existing_sz = (stat(p->file_path, &st) == 0) ? st.st_size : 0;
 
   g_active_written = 0;
-  g_active_fd = open(p->file_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+  int err = 0;
+  for (int attempt = 0; attempt < 3; attempt++)
+    {
+      g_active_fd = open(p->file_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+      if (g_active_fd >= 0)
+        {
+          break;
+        }
+      err = errno;
+      printf("[STORAGE] WARN: open(%s, APPEND) attempt %d/3 failed (errno=%d)\n",
+             p->file_path, attempt + 1, err);
+      if (attempt < 2)
+        {
+          usleep(20000);
+        }
+    }
   if (g_active_fd < 0)
     {
-      int err = errno;
-      printf("[STORAGE] ERROR: open(%s, APPEND) failed (errno=%d) - preserving existing data\n",
+      printf("[STORAGE] ERROR: open(%s, APPEND) failed after 3 attempts (errno=%d) - preserving existing data\n",
              p->file_path, err);
       storage_close_and_unmount_locked();
       obc_trigger_wdt_reset("open failed while storing");
@@ -311,18 +337,24 @@ static void storage_write_item_locked(const struct storage_item_s *item)
     {
       /* Always open in continuous APPEND mode (never truncate/erase existing data) */
       g_active_fd = open(p->file_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
-      if (g_active_fd < 0)
+      for (int attempt = 0; attempt < 3 && g_active_fd < 0; attempt++)
         {
-          storage_close_and_unmount_locked();
-          usleep(20000);
-          if (storage_mount_locked(item->part) == 0)
+          if (attempt > 0)
             {
-              g_active_fd = open(p->file_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+              printf("[STORAGE] WARN: open(%s, APPEND) retry %d/3 (errno=%d)\n",
+                     p->file_path, attempt + 1, errno);
+              storage_close_and_unmount_locked();
+              usleep(20000);
+              if (storage_mount_locked(item->part) != 0)
+                {
+                  continue;
+                }
             }
+          g_active_fd = open(p->file_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
         }
       if (g_active_fd < 0)
         {
-          printf("[STORAGE] ERROR: open(%s, APPEND) failed (errno=%d) - preserving existing data\n",
+          printf("[STORAGE] ERROR: open(%s, APPEND) failed after 3 attempts (errno=%d) - preserving existing data\n",
                  p->file_path, errno);
           storage_close_and_unmount_locked();
           obc_trigger_wdt_reset("open failed while storing");
@@ -361,7 +393,7 @@ static void storage_write_item_locked(const struct storage_item_s *item)
         }
 
       size_t done = 0;
-      bool write_retried = false;
+      int write_retries = 0;
       while (done < item->len)
         {
           ssize_t w = write(g_active_fd, &item->data[done], item->len - done);
@@ -371,11 +403,11 @@ static void storage_write_item_locked(const struct storage_item_s *item)
                 {
                   continue;
                 }
-              printf("[STORAGE] WARN: write(%s) err=%d at %u/%u B\n",
-                     p->file_path, errno, (unsigned)done, (unsigned)item->len);
-              if (!write_retried)
+              printf("[STORAGE] WARN: write(%s) attempt %d/3 err=%d at %u/%u B\n",
+                     p->file_path, write_retries + 1, errno, (unsigned)done, (unsigned)item->len);
+              if (write_retries < 2)
                 {
-                  write_retried = true;
+                  write_retries++;
                   close(g_active_fd);
                   g_active_fd = -1;
                   usleep(10000);
