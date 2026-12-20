@@ -332,7 +332,7 @@ static int erase_flash_32kb(FAR struct spi_dev_s *spi, uint32_t address)
       return -ETIMEDOUT;
     }
 
-  printf("RESULT: [PASS] 32KB Erased in ~%d ms!\n", count * 10);
+  printf("RESULT: [PASS] 32KB Erased in ~%d ms!\n", count);
   return OK;
 }
 

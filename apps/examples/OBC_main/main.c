@@ -4613,7 +4613,7 @@ static bool stream_raw_partition_from_flash(const struct flash_part_desc_s *part
         {
           usleep(5000);
         }
-      if (retries <= 0)
+      if (retries < 0)
         {
           break;
         }
@@ -6075,7 +6075,7 @@ static bool stream_real_camera_image_from_flash(uint32_t start_addr,
           usleep(5000);
         }
 
-      if (retries <= 0)
+      if (retries < 0)
         {
           printf("[OBC_MAIN] WARNING: Ring buffer full, M0+ timeout on cam chunk %u/%u\n",
                  p + 1, (unsigned)num_chunks);
@@ -6217,7 +6217,7 @@ static bool stream_hk_from_flash(uint32_t start_addr, uint16_t num_pkts)
           usleep(5000);
         }
 
-      if (retries <= 0)
+      if (retries < 0)
         {
           printf("[OBC_MAIN] WARNING: Ring buffer full on HK chunk %u/%u\n",
                  p + 1, (unsigned)actual_pkts);
@@ -6332,22 +6332,6 @@ static void process_ground_commands(void)
             return;
           }
 
-        /* Any valid ground command proves antenna is deployed and uplink works:
-         * auto-set ANT_FLAG=1 (skip for RESET ANTENNA FLAG and ERASE ALL). */
-        bool is_ant_reset_cmd = (rx_cmd.cmd[1] == CMD_TYPE_HK &&
-                                 rx_cmd.cmd[2] == 0xDEU &&
-                                 rx_cmd.cmd[3] == 0xEFU &&
-                                 (rx_cmd.cmd[4] == 0xAAU || rx_cmd.cmd[4] == 0xABU));
-        bool is_erase_all_cmd = (rx_cmd.cmd[1] == CMD_TYPE_HK &&
-                                 ((rx_cmd.cmd[2] == 0x1EU && rx_cmd.cmd[3] == 0xD2U && rx_cmd.cmd[4] == 0xFCU) ||
-                                  (rx_cmd.cmd[2] == 0xFFU && rx_cmd.cmd[3] == 0xBEU && rx_cmd.cmd[4] == 0xAAU)));
-        if (!is_ant_reset_cmd && !is_erase_all_cmd &&
-            ((g_sat_flags.status_flags & SAT_STATUS_ANT_DEPLOYED) == 0UL))
-          {
-            printf("[OBC_MAIN] [DEPLOY] Valid ground command received -> auto-setting ANT_FLAG=1 (stop 24h retries)\n");
-            obc_ant_set_flag_both(true);
-          }
-
         uint32_t cmd_addr = ((uint32_t)rx_cmd.cmd[7]  << 24) |
                             ((uint32_t)rx_cmd.cmd[8]  << 16) |
                             ((uint32_t)rx_cmd.cmd[9]  <<  8) |
@@ -6384,7 +6368,9 @@ static void process_ground_commands(void)
             !(rx_cmd.cmd[1] == CMD_TYPE_HK && rx_cmd.cmd[2] == 0xDE &&
               rx_cmd.cmd[3] == 0xEF &&
               (rx_cmd.cmd[4] == 0xAA || rx_cmd.cmd[4] == 0xAB)) &&
-            !(rx_cmd.cmd[1] == CMD_TYPE_HK && rx_cmd.cmd[2] == 0x1E))
+            !(rx_cmd.cmd[1] == CMD_TYPE_HK &&
+              (rx_cmd.cmd[2] == 0x1E ||
+               (rx_cmd.cmd[2] == 0xFF && rx_cmd.cmd[3] == 0xBE && rx_cmd.cmd[4] == 0xAA))))
           {
             printf("[OBC_MAIN] [ANT] Valid ground command received -> marking ANT_FLAG=1\n");
             obc_ant_set_flag_both(true);
@@ -7439,63 +7425,17 @@ int obc_main_main(int argc, char *argv[])
          TELEMETRY_INTERVAL_SEC);
   printf("=============================================================\n");
 
-  /* Initialize PA0 (5V DC/DC), PA12 (3.3V DC/DC), and PC13 (MSN Board) as OFF to save power.
-   * Also configures Watchdog WDI PB8 (1.6s toggle) and Global Reset PA11 = LOW. */
-  obc_power_rails_init_off();
-  printf("[OBC_MAIN] [POWER] Rails OFF (PA0/PA12/PC13=LOW) | WDT PB8=TOGGLE(1.6s) | GlobalRst PA11=LOW\n");
-
   /**************************************************************************
-   * 1. Initialize local telemetry ring buffer & satellite lifetime flags
+   * 1. Check HK partitions & reconcile satellite lifetime flags
+   *    (launcher_main already initialized power rails, ring buffers,
+   *     shared SRAM2 IPC, and the M0+ handshake before spawning obc_main.)
    **************************************************************************/
 
-  printf("[OBC_MAIN] Initializing telemetry & camera ring buffers...\n");
-
-  telemetry_rb_init();
-  rb_init();
   ensure_hk_partition_mounted();
-  /* Load/reconcile satellite lifetime days & status flags from BOTH
-   * Internal WL55 Flash (Page 99) and External Micron Flash (/mnt/imp_flags) */
   sat_lifetime_flags_init();
   obc_log_partition_sizes(true);
-  /* Camera & mission partitions are mounted on demand to preserve CPU1 SRAM heap */
-
-  printf("[OBC_MAIN] Telemetry & camera ring buffers + HK flash partitions (/mnt/hk1, /mnt/hk2) initialized\n");
-
-  /**************************************************************************
-   * 2. Initialize shared SRAM2 IPC/ring buffers
-   **************************************************************************/
-
-  printf("[OBC_MAIN] Initializing M4 <-> M0+ IPC...\n");
   sat_set_downlink_active(false);
-
-  rb_ipc_init();
-
-  printf("[OBC_MAIN] M4 <-> M0+ IPC initialized\n");
-
-  /* Handshake with Cortex-M0+ (CPU2) via IPCC Channel 1 */
-  printf("[OBC_MAIN] [IPC] Performing initial handshake with Cortex-M0+ (IPCC CH1)...\n");
-  ipcc_m4_clear(IPCC_CH_HANDSHAKE);
-  int hs_retries = 100;
-  bool hs_ok = false;
-  while (hs_retries-- > 0)
-    {
-      ipcc_m4_send(IPCC_CH_HANDSHAKE);
-      usleep(20000); /* 20 ms */
-      if (ipcc_m4_received(IPCC_CH_HANDSHAKE))
-        {
-          ipcc_m4_clear(IPCC_CH_HANDSHAKE);
-          hs_ok = true;
-          break;
-        }
-    }
-  if (hs_ok)
-    {
-      printf("[OBC_MAIN] [IPC] Handshake SUCCESSFUL! Cortex-M0+ is ALIVE and SYNCED.\n");
-    }
-  else
-    {
-      printf("[OBC_MAIN] [IPC] Cortex-M0+ handshake check completed.\n");
-    }
+  printf("[OBC_MAIN] HK flash partitions (/mnt/hk1, /mnt/hk2) & lifetime flags ready\n");
 
   /**************************************************************************
    * 3. Initialize SPI2
