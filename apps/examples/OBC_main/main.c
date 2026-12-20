@@ -112,10 +112,10 @@ FAR struct spi_dev_s *stm32wl5_spibus_initialize(int bus);
 
 /* ADC2 shunt current amps (Sheets 1-3): LMP8640-T (Gain = 20 V/V)
  *   - 25mR shunts (SP1-5, MAIN_3V3, 3V3_MSN, 4V, 5V) -> 0.500 V/A (2.0 A/V)
- *   - 20mR shunt  (UNREG_I, Sheet 2 R145)              -> 0.400 V/A (2.5 A/V)
+ *   - Two 20mR in parallel = 10mR (UNREG_I, Sheet 2)    -> 0.200 V/A (5.0 A/V)
  */
 #define LMP8640_CURR_SLOPE      (1.0f / (20.0f * 0.025f))
-#define LMP8640_20M_CURR_SLOPE  (1.0f / (20.0f * 0.020f))
+#define LMP8640_10M_CURR_SLOPE  (1.0f / (20.0f * 0.010f))
 
 /* ADC2 Hall-effect bidirectional sensors (Sheet 1 U13/U35/U36):
  * ACS722LLCTR-05AB (VCC = 3.3V): V_Q(0A) = 1.650V, Sensitivity = 0.264 V/A
@@ -340,7 +340,7 @@ static const struct adc_channel_cfg_s
 g_adc2_cfg[ADS7953_CHANNELS] =
 {
   { "NC",             CHANNEL_TYPE_NC,      "--", 0.0f,               0.0f,               true  },
-  { "UNREG_I",        CHANNEL_TYPE_CURR,    "A",  LMP8640_20M_CURR_SLOPE, 0.0f,               false },
+  { "UNREG_I",        CHANNEL_TYPE_CURR,    "A",  LMP8640_10M_CURR_SLOPE, 0.0f,               false },
   { "SP4_I",          CHANNEL_TYPE_SOLAR_I, "A",  LMP8640_CURR_SLOPE, 0.0f,               false },
   { "MAIN_3V3_I",     CHANNEL_TYPE_CURR,    "A",  LMP8640_CURR_SLOPE, 0.0f,               false },
   { "NC",             CHANNEL_TYPE_NC,      "--", 0.0f,               0.0f,               true  },
