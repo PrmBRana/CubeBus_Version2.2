@@ -1020,14 +1020,13 @@ static float convert_channel(uint16_t raw_counts,
     }
 
 /* NTC temperature:
- * Sheet 6 U3 (MAX44250 @ MAIN_3.3V) input common-mode ceiling is VDD - 1.5V (~1.74V),
- * so open/disconnected NTC inputs (pulled up to REF = 2.500V) saturate at ~1.74V.
+ * Sheet 6: 10k pull-up to REF = 2.500V. Open/disconnected NTC inputs pull to
+ * 2.500V (Raw = 4095). Allow full cold-temp range down to ~-40C (< 2.45V).
  */
 
   if (cfg->type == CHANNEL_TYPE_TEMP)
     {
       if (raw_counts >= 4000 ||
-          v_pin >= 1.720f ||
           v_pin >= (NTC_V_SUPPLY - 0.05f))
         {
           if (status_out)
