@@ -102,6 +102,8 @@ static bool                g_pending_align128  = false;
 static off_t               g_pending_existing  = 0;
 static size_t              g_last_final_written[STORAGE_PART_COUNT];
 static long                g_last_final_filesize[STORAGE_PART_COUNT];
+static volatile uint8_t    g_open_fail_streak  = 0;
+static time_t              g_last_open_fail_sec = 0;
 
 /* Exported legacy symbols required by apps/include/telemetry_rb.h */
 
@@ -155,6 +157,8 @@ static void storage_close_and_unmount_locked(void)
     }
 }
 
+static void storage_handle_open_failure_locked(const char *file_path, int err);
+
 static int storage_mount_locked(uint8_t part)
 {
   if (part >= STORAGE_PART_COUNT)
@@ -201,24 +205,42 @@ static int storage_mount_locked(uint8_t part)
 
   if (ret < 0)
     {
-      if (last_err == ENOMEM)
-        {
-          struct mallinfo mi = mallinfo();
-          printf("[STORAGE] ERROR: mount(%s) ENOMEM (heap free=%d B, largest=%d B)\n",
-                 p->dev_path, mi.fordblks, mi.mxordblk);
-          obc_trigger_wdt_reset("mount ENOMEM while storing");
-          return -ENOMEM;
-        }
-
-      printf("[STORAGE] ERROR: mount(%s) autoformat failed (errno=%d) - preserving flash data (no forceformat)\n",
-             p->dev_path, last_err);
-      obc_trigger_wdt_reset("mount failed while storing");
+      storage_handle_open_failure_locked(p->dev_path, last_err);
       return -last_err;
     }
 
   g_active_part = part;
   g_active_written = 0;
   return 0;
+}
+
+static void storage_handle_open_failure_locked(const char *file_path, int err)
+{
+  struct mallinfo mi = mallinfo();
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+
+  if (g_open_fail_streak == 0U || (ts.tv_sec - g_last_open_fail_sec) >= 30)
+    {
+      g_open_fail_streak++;
+      g_last_open_fail_sec = ts.tv_sec;
+    }
+
+  printf("[STORAGE] ERROR: open/mount %s failed "
+         "(errno=%d, free=%d B, largest=%d B, streak=%u/3) - preserving existing data\n",
+         file_path, err, mi.fordblks, mi.mxordblk,
+         (unsigned)g_open_fail_streak);
+
+  storage_close_and_unmount_locked();
+
+  if (g_open_fail_streak >= 3U)
+    {
+      obc_trigger_wdt_reset("open failed while storing");
+    }
+  else
+    {
+      printf("[STORAGE] WARN: keeping record queued; deferring reset until 3 cycles fail\n");
+    }
 }
 
 static int storage_open_append_aligned_locked(const struct storage_part_desc_s *p,
@@ -254,12 +276,10 @@ static int storage_open_append_aligned_locked(const struct storage_part_desc_s *
     }
   if (g_active_fd < 0)
     {
-      printf("[STORAGE] ERROR: open(%s, APPEND) failed after 3 attempts (errno=%d) - preserving existing data\n",
-             p->file_path, err);
-      storage_close_and_unmount_locked();
-      obc_trigger_wdt_reset("open failed while storing");
+      storage_handle_open_failure_locked(p->file_path, err);
       return -err;
     }
+  g_open_fail_streak = 0;
 
   /* Defer writing the 128-byte zero-pad until the first real data byte arrives
    * so an empty/timed-out capture NEVER appends blank zero bytes to flash. */
@@ -285,11 +305,11 @@ static int storage_open_append_aligned_locked(const struct storage_part_desc_s *
   return 0;
 }
 
-static void storage_write_item_locked(const struct storage_item_s *item)
+static int storage_write_item_locked(const struct storage_item_s *item)
 {
   if (item == NULL)
     {
-      return;
+      return 0;
     }
 
   /* Flush/unmount sentinel: ALWAYS executed inside the storage daemon's own
@@ -298,12 +318,12 @@ static void storage_write_item_locked(const struct storage_item_s *item)
     {
       storage_close_and_unmount_locked();
       g_flush_seq++;
-      return;
+      return 0;
     }
 
   if (item->part >= STORAGE_PART_COUNT)
     {
-      return;
+      return 0;
     }
 
   const struct storage_part_desc_s *p = &g_storage_parts[item->part];
@@ -314,7 +334,7 @@ static void storage_write_item_locked(const struct storage_item_s *item)
         {
           g_prepare_seq++;
         }
-      return;
+      return -EIO;
     }
 
   /* Start a new 128-byte-aligned capture appended continuously (NEVER erase/truncate).
@@ -328,7 +348,7 @@ static void storage_write_item_locked(const struct storage_item_s *item)
           if (storage_open_append_aligned_locked(p, true, NULL) < 0)
             {
               g_prepare_seq++;
-              return;
+              return -EIO;
             }
         }
       g_prepare_seq++;
@@ -336,13 +356,18 @@ static void storage_write_item_locked(const struct storage_item_s *item)
   else if (g_active_fd < 0)
     {
       /* Always open in continuous APPEND mode (never truncate/erase existing data) */
+      int err = 0;
       g_active_fd = open(p->file_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+      if (g_active_fd < 0)
+        {
+          err = errno;
+        }
       for (int attempt = 0; attempt < 3 && g_active_fd < 0; attempt++)
         {
           if (attempt > 0)
             {
               printf("[STORAGE] WARN: open(%s, APPEND) retry %d/3 (errno=%d)\n",
-                     p->file_path, attempt + 1, errno);
+                     p->file_path, attempt + 1, err);
               storage_close_and_unmount_locked();
               usleep(20000);
               if (storage_mount_locked(item->part) != 0)
@@ -351,15 +376,17 @@ static void storage_write_item_locked(const struct storage_item_s *item)
                 }
             }
           g_active_fd = open(p->file_path, O_WRONLY | O_CREAT | O_APPEND, 0666);
+          if (g_active_fd < 0)
+            {
+              err = errno;
+            }
         }
       if (g_active_fd < 0)
         {
-          printf("[STORAGE] ERROR: open(%s, APPEND) failed after 3 attempts (errno=%d) - preserving existing data\n",
-                 p->file_path, errno);
-          storage_close_and_unmount_locked();
-          obc_trigger_wdt_reset("open failed while storing");
-          return;
+          storage_handle_open_failure_locked(p->file_path, err);
+          return -err;
         }
+      g_open_fail_streak = 0;
     }
 
   /* Write payload bytes */
@@ -477,11 +504,13 @@ static void storage_write_item_locked(const struct storage_item_s *item)
 
       storage_close_and_unmount_locked();
     }
+
+  return 0;
 }
 
-/* Pop one item non-blocking (internal helper) */
+/* Peek or pop one item non-blocking (internal helpers) */
 
-static int storage_rb_pop_nowait(struct storage_item_s *out)
+static int storage_rb_peek_nowait(struct storage_item_s *out)
 {
   nxmutex_lock(&g_storage_lock);
   if (g_storage_rb.count == 0)
@@ -492,15 +521,35 @@ static int storage_rb_pop_nowait(struct storage_item_s *out)
 
   uint32_t slot = g_storage_rb.rd_ptr & (STORAGE_RB_DEPTH - 1U);
   *out = g_storage_rb.slots[slot];
-  g_storage_rb.rd_ptr++;
-  g_storage_rb.count--;
   if (g_consumer_running)
     {
       g_consumer_busy = true;
     }
   nxmutex_unlock(&g_storage_lock);
+  return 0;
+}
+
+static void storage_rb_consume_nowait(void)
+{
+  nxmutex_lock(&g_storage_lock);
+  if (g_storage_rb.count > 0)
+    {
+      g_storage_rb.rd_ptr++;
+      g_storage_rb.count--;
+    }
+  nxmutex_unlock(&g_storage_lock);
 
   sem_post(&g_storage_space_sem);
+}
+
+static int storage_rb_pop_nowait(struct storage_item_s *out)
+{
+  if (storage_rb_peek_nowait(out) < 0)
+    {
+      return -1;
+    }
+
+  storage_rb_consume_nowait();
   return 0;
 }
 
@@ -538,15 +587,17 @@ int storage_rb_push(storage_part_t part, uint8_t flags,
     {
       if (sem_trywait(&g_storage_space_sem) < 0)
         {
-          static struct storage_item_s s_standalone_tmp;
-          if (storage_rb_pop_nowait(&s_standalone_tmp) == 0)
+          static struct storage_item_s standalone_tmp;
+          if (storage_rb_pop_nowait(&standalone_tmp) == 0)
             {
               nxmutex_lock(&g_flash_io_lock);
-              storage_write_item_locked(&s_standalone_tmp);
+              storage_write_item_locked(&standalone_tmp);
               nxmutex_unlock(&g_flash_io_lock);
             }
           if (sem_trywait(&g_storage_space_sem) < 0)
             {
+              printf("[STORAGE] WARN: ring buffer full, dropping part=%u len=%u (EAGAIN)\n",
+                     (unsigned)part, (unsigned)len);
               return -EAGAIN;
             }
         }
@@ -555,9 +606,14 @@ int storage_rb_push(storage_part_t part, uint8_t flags,
     {
       struct timespec ts;
       clock_gettime(CLOCK_REALTIME, &ts);
-      ts.tv_sec += 5;
+      if (g_open_fail_streak == 0U)
+        {
+          ts.tv_sec += 5;
+        }
       if (sem_timedwait(&g_storage_space_sem, &ts) < 0)
         {
+          printf("[STORAGE] WARN: ring buffer full, dropping part=%u len=%u (ETIMEDOUT)\n",
+                 (unsigned)part, (unsigned)len);
           return -ETIMEDOUT;
         }
     }
@@ -698,15 +754,23 @@ void storage_rb_flush(void)
        *   1. Every prior queued item is written before closing/unmounting.
        *   2. close(g_active_fd) executes in PID 4's FD table (never obc_main's),
        *      preventing leaked FDs and EBUSY umount failures on CAM_RGB/CAM_NIR! */
+      if (g_open_fail_streak > 0U && storage_rb_count() > 0)
+        {
+          printf("[STORAGE] WARN: flush skipped, %d item(s) still queued\n",
+                 storage_rb_count());
+          return;
+        }
+
       uint32_t target_seq = g_flush_seq + 1U;
       if (storage_rb_push(STORAGE_PART_NONE, STORAGE_FLAG_UNMOUNT, NULL, 0) == 0)
         {
           int retries = 5000; /* up to 10 seconds (2 ms poll) */
           while (retries-- > 0)
             {
-              if (g_flush_seq >= target_seq &&
-                  storage_rb_count() == 0 &&
-                  !g_consumer_busy)
+              if ((g_flush_seq >= target_seq &&
+                   storage_rb_count() == 0 &&
+                   !g_consumer_busy) ||
+                  (g_open_fail_streak > 0U && !g_consumer_busy))
                 {
                   break;
                 }
@@ -762,7 +826,7 @@ int storage_consumer_run(void)
       ts.tv_sec += 5;
 
       int wret = sem_timedwait(&g_storage_items_sem, &ts);
-      if (wret < 0 && errno == ETIMEDOUT)
+      if (wret < 0 && errno == ETIMEDOUT && storage_rb_count() == 0)
         {
           /* Do NOT unmount a pre-mounted partition while a capture (Camera/EPDM/ADCS)
            * is actively waiting for UART data (camera boot takes ~8 seconds!). */
@@ -778,14 +842,19 @@ int storage_consumer_run(void)
           continue;
         }
 
-      /* Drain all queued items */
+      /* Drain all queued items (keep failed item queued for next cycle) */
 
-      while (storage_rb_pop_nowait(&item) == 0)
+      while (storage_rb_peek_nowait(&item) == 0)
         {
           nxmutex_lock(&g_flash_io_lock);
-          storage_write_item_locked(&item);
+          int wstatus = storage_write_item_locked(&item);
           nxmutex_unlock(&g_flash_io_lock);
           g_consumer_busy = false;
+          if (wstatus < 0)
+            {
+              break;
+            }
+          storage_rb_consume_nowait();
         }
     }
 

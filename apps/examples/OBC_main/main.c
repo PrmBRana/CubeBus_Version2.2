@@ -829,6 +829,12 @@ static void perform_telemetry_cycle(void)
   /* Drain telemetry ring buffer to Flash HK partition (/mnt/hk/telemetry.bin) */
   hk_rb_drain_to_flash();
 
+  {
+    struct mallinfo mem = mallinfo();
+    printf("[OBC_MAIN] Heap status (scan #%d): free=%d B, largest_block=%d B\n",
+           g_scan_count, mem.fordblks, mem.mxordblk);
+  }
+
   printf("[OBC_MAIN] Telemetry scan #%d finished\n",
          g_scan_count);
 
