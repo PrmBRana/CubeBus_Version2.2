@@ -190,13 +190,10 @@ int launcher_main(int argc, char *argv[])
 
   printf("=======================================================\n");
   printf("  Subsystem Launch Complete! (Services running in background)\n");
+  printf("  Exiting launcher to reclaim init stack for M4 heap.\n");
   printf("=======================================================\n\n");
 
-#ifdef CONFIG_SYSTEM_NSH
-  /* Hand over the console to the interactive NSH shell */
-  extern int nsh_consolemain(int argc, char *argv[]);
-  return nsh_consolemain(argc, argv);
-#else
+  /* Exit launcher_main instead of running interactive NSH so its 2 KB stack
+   * and TCB are immediately returned to the M4 heap for flight operation. */
   return 0;
-#endif
 }
