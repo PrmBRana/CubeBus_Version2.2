@@ -176,13 +176,12 @@ static int storage_mount_locked(uint8_t part)
   storage_close_and_unmount_locked();
 
   const struct storage_part_desc_s *p = &g_storage_parts[part];
-  struct stat st;
 
+  /* Do NOT pre-create p->mnt_path with mkdir() before mount(): in NuttX,
+   * mounting over an existing pseudodir increments i_crefs twice so umount()
+   * never frees the mountpoint inode (~48-56 B leaked per mount/umount).
+   * Let mount() create p->mnt_path via inode_reserve() directly. */
   mkdir("/mnt", 0777);
-  if (stat(p->mnt_path, &st) != 0)
-    {
-      mkdir(p->mnt_path, 0777);
-    }
 
   int ret = -1;
   int last_err = 0;

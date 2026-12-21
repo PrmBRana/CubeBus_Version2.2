@@ -3073,12 +3073,8 @@ static int obc_umount_checked(const char *mnt)
 static int ensure_named_partition_mounted_ex(const char *dev, const char *mnt,
                                               bool trigger_wdt)
 {
-  struct stat st;
+  /* Let mount() create mnt via inode_reserve() so umount() frees it cleanly */
   mkdir("/mnt", 0777);
-  if (stat(mnt, &st) != 0)
-    {
-      mkdir(mnt, 0777);
-    }
 
   int last_err = 0;
   for (int attempt = 0; attempt < 3; attempt++)
@@ -3147,7 +3143,6 @@ static void obc_log_partition_sizes(bool write_file)
       uint32_t used = 0U;
       bool need_umount = false;
 
-      mkdir(p->mnt_path, 0777);
       int mret = mount(p->dev_path, p->mnt_path, "littlefs", 0, "autoformat");
       if (mret == 0)
         {
@@ -3195,7 +3190,6 @@ static void obc_log_partition_sizes(bool write_file)
   if (write_file)
     {
       const struct flash_part_desc_s *fpart = &g_flash_parts[count - 1U];
-      mkdir(fpart->mnt_path, 0777);
       int mret = mount(fpart->dev_path, fpart->mnt_path, "littlefs", 0, "autoformat");
       if (mret == 0 || errno == EBUSY || errno == EEXIST || errno == ENOTDIR)
         {
@@ -4637,7 +4631,6 @@ static void seek_ptr_reset_ram(void);
 
 static bool forceformat_partition_with_retry(const char *dev, const char *mnt)
 {
-  mkdir(mnt, 0777);
   umount(mnt);
   int ret = mount(dev, mnt, "littlefs", 0, "forceformat");
   if (ret < 0)
@@ -5342,7 +5335,6 @@ static bool erase_single_flash_partition(const struct flash_part_desc_s *part)
     }
   storage_rb_flush();
   mkdir("/mnt", 0777);
-  mkdir(part->mnt_path, 0777);
   umount(part->mnt_path);
   int ret = mount(part->dev_path, part->mnt_path, "littlefs", 0, "forceformat");
   if (ret == 0)
