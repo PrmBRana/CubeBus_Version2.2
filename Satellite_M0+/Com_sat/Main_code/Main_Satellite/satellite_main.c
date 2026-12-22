@@ -35,9 +35,9 @@
 const RadioConfig_t SatelliteProfile = {
     .txFrequency = DEFAULT_TX_FREQUENCY_HZ,
     .rxFrequency = DEFAULT_RX_FREQUENCY_HZ,
-    .sourceCallsign = "9NS2S2",
+    .sourceCallsign = "9N2SJ",
     .sourceSSID = 1,
-    .destCallsign = "GROUND",
+    .destCallsign = "CQ",
     .destSSID = 0,
     .isSatelliteMode = true
 };

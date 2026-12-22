@@ -24,9 +24,9 @@ extern "C" {
 /* 1. Radio Frequency & Profile Defaults */
 #define SAT_CFG_DEFAULT_TX_FREQ_HZ         DEFAULT_TX_FREQUENCY_HZ /* 868.000 MHz Downlink (JC1) */
 #define SAT_CFG_DEFAULT_RX_FREQ_HZ         DEFAULT_RX_FREQUENCY_HZ /* 868.000 MHz Uplink (JC1) */
-#define SAT_CFG_DEFAULT_SRC_CALLSIGN       "9NS2S2"
+#define SAT_CFG_DEFAULT_SRC_CALLSIGN       "9N2SJ"
 #define SAT_CFG_DEFAULT_SRC_SSID           1
-#define SAT_CFG_DEFAULT_DEST_CALLSIGN      "GROUND"
+#define SAT_CFG_DEFAULT_DEST_CALLSIGN      "CQ"
 #define SAT_CFG_DEFAULT_DEST_SSID          0
 #define SAT_CFG_DEFAULT_TX_POWER_DBM       RADIO_TX_POWER_DBM      /* Transmit RF power in dBm (controlled by config.h) */
 #define SAT_CFG_DEFAULT_BITRATE_BPS        4800                    /* GMSK Bitrate (4800 bps) */

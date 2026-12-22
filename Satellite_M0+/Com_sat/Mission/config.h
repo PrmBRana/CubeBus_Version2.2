@@ -35,10 +35,10 @@ extern "C" {
  * ============================================================
  */
 
-#define DEFAULT_SOURCE_CALLSIGN       "9NS2S2"
+#define DEFAULT_SOURCE_CALLSIGN       "9N2SJ"
 #define DEFAULT_SOURCE_SSID            1
 
-#define DEFAULT_DEST_CALLSIGN         "GROUND"
+#define DEFAULT_DEST_CALLSIGN         "CQ"
 #define DEFAULT_DEST_SSID              0
 
 /*
