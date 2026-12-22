@@ -1688,7 +1688,7 @@ void Satellite_Send_Camera_Ack(uint16_t count)
 
 void Satellite_Send_Ping_Response(void)
 {
-    static const char *ping_ack = "ALIVE! PONG (9NS2S2 OBC_ONLINE)";
+    static const char *ping_ack = "ALIVE PONG (Hello from 9N2SJ)";
     uint16_t ack_len = (uint16_t)strlen(ping_ack);
     uart1_printf("[M0+ TX PING] hex(%u):", ack_len);
     for (uint16_t i = 0; i < ack_len; i++)
