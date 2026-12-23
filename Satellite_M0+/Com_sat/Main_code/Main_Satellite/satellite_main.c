@@ -447,7 +447,6 @@ static bool Sat_Extract_G3RUH_Frame(const uint8_t *raw, uint16_t raw_len,
 static inline __attribute__((unused)) bool Sat_Dest_Is_Ours(const char *dest_cs)
 {
     return strcmp(dest_cs, SatelliteProfile.sourceCallsign) == 0 ||
-           strcmp(dest_cs, "9NS2S2") == 0 ||
            strcmp(dest_cs, "GROUND") == 0 ||
            strcmp(dest_cs, "CQ") == 0 ||
            strcmp(dest_cs, "BEACON") == 0;

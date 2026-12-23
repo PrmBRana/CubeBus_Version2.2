@@ -47,7 +47,7 @@ extern "C" {
 #define SAT_CFG_DEFAULT_UART_SETTLE_MS     50                      /* Settle delay in ms after UART init */
 
 /* 3. CW / Morse Code Configuration & Delays */
-#define SAT_CFG_DEFAULT_CW_CALLSIGN        "9NS2S2NEPAL"
+#define SAT_CFG_DEFAULT_CW_CALLSIGN        "9N2SJ"
 #define SAT_CFG_DEFAULT_CW_MESSAGE         "Namaste everyone"
 #define SAT_CFG_DEFAULT_CW_MORSE_UNIT_MS   80                      /* 15 WPM (dit = 80ms, dah = 240ms) */
 #define SAT_CFG_DEFAULT_CW_DURATION_MS     90000                   /* 90-Second continuous CW beacon session */
@@ -86,7 +86,7 @@ typedef struct {
     uint32_t           uartSettleDelayMs;         /* Settle delay after UART init before logs (e.g. 50 ms) */
 
     /* 3. CW / Morse Code Configuration & Delays */
-    const char        *cwBeaconCallsign;          /* CW callsign text (e.g. "9NS2S2NEPAL") */
+    const char        *cwBeaconCallsign;          /* CW callsign text (e.g. "9N2SJ") */
     const char        *cwBeaconMessage;           /* CW message text (e.g. "Namaste everyone...") */
     uint32_t           morseUnitMs;               /* Morse dit unit in ms (e.g. 80 ms for 15 WPM) */
     uint32_t           cwDurationMs;              /* Total CW session duration in ms (e.g. 60000 ms) */

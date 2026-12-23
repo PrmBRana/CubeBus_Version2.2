@@ -18,7 +18,7 @@
 const RadioConfig_t SatelliteProfile = {
     .txFrequency = DEFAULT_TX_FREQUENCY_HZ,
     .rxFrequency = DEFAULT_RX_FREQUENCY_HZ,
-    .sourceCallsign = "9NS2S2",
+    .sourceCallsign = "9N2SJ",
     .sourceSSID = 1,
     .destCallsign = "GROUND",
     .destSSID = 0,
@@ -27,7 +27,7 @@ const RadioConfig_t SatelliteProfile = {
 
 #define BURST_PACKETS_PER_CYCLE  1   /* Number of burst packets per cycle: CW -> N x Burst -> CW ... */
 #define MORSE_UNIT_MS            80  /* 15 WPM (dit=80ms, dah=240ms) */
-#define CW_BEACON_TEXT           "9NS2S2 NEPAL"
+#define CW_BEACON_TEXT           "9N2SJ"
 #define BURST_PAYLOAD_TEXT       "Namaste everyone, Testing GMSK signal"
 
 typedef enum {
@@ -323,10 +323,10 @@ static void Run_CW_1Min_Session(uint32_t cycle_count) {
     while ((Get_Time_Ms() - cw_start_time) < cw_duration_ms) {
         morse_iter++;
         uint32_t elapsed_s = (Get_Time_Ms() - cw_start_time) / 1000;
-        uart1_printf("[CW #%lu] Keying \"9NS2S2NEPAL\" (Elapsed: %lu s / 60 s)\r\n",
-                     (unsigned long)morse_iter, (unsigned long)elapsed_s);
+        uart1_printf("[CW #%lu] Keying \"%s\" (Elapsed: %lu s / 60 s)\r\n",
+                     (unsigned long)morse_iter, CW_BEACON_TEXT, (unsigned long)elapsed_s);
 
-        CW_Send_String("9NS2S2NEPAL", morse_unit_ms);
+        CW_Send_String(CW_BEACON_TEXT, morse_unit_ms);
 
         CPU2_Delay_Ms(1000);
         if ((Get_Time_Ms() - cw_start_time) >= cw_duration_ms) break;

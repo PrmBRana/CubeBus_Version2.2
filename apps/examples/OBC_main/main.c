@@ -1647,7 +1647,7 @@ static int send_telemetry_to_ringbuffer(
 
     printf("\n");
     printf("[OBC_MAIN] [TX -> M0+] CW Telemetry: "
-           "\"9NS2S2 V%d.%02d T%d.%d\" | Cycle scan #%d\n",
+           "\"9N2SJ V%d.%02d T%d.%d\" | Cycle scan #%d\n",
            v_int,
            v_frac,
            t_int,
