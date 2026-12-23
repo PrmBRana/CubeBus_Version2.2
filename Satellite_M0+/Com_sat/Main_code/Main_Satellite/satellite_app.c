@@ -1704,7 +1704,7 @@ void Satellite_Send_Ping_Response(void)
  * ============================================================================
  * Frame format:
  * - 20 Leading Flags (0x7E)
- * - AX.25 Header: Destination (GROUND / 7B), Source (9N2SJ / 7B), Control (0x03), PID (0xF0)
+ * - AX.25 Header: Destination (CQ / 7B), Source (9N2SJ / 7B), Control (0x03), PID (0xF0)
  * - Information / Data Field (3 Bytes):
  *     ACK Accepted:  [0]=0xAC, [1]=0x00, [2]=0x05 (or packet count)
  *     ACK Completed: [0]=0xEE, [1]=0x00, [2]=0x05 (or packet count)

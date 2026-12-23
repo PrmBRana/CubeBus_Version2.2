@@ -96,7 +96,7 @@ static uint8_t s_rx_decoded[AX25_MAX_FRAME_SIZE];
 /* Pending command buffer passed from STATE_COMMAND_LISTEN to STATE_DOWNLINK */
 static uint8_t  s_pending_cmd[AX25_MAX_FRAME_SIZE];
 static uint16_t s_pending_cmd_len = 0;
-static char     s_pending_src_cs[7] = "GROUND";
+static char     s_pending_src_cs[7] = "CQ";
 
 /* Telemetry data buffers populated via M4 IPC (0.00 defaults until M4 sends live data) */
 static int16_t b1_data[5] = { 0, 0, 0, 0, 0 }; /* 0.00V, 0.00V, 0.0C, 0.0C, 0.0C */
@@ -1042,7 +1042,7 @@ int main(void) {
                                 uart1_printf(">>> [UART-IN] Received Telecommand from serial console (%u bytes)\r\n", parsed_len);
                                 memcpy(s_pending_cmd, parsed_cmd, parsed_len);
                                 s_pending_cmd_len = parsed_len;
-                                strncpy(s_pending_src_cs, "GROUND", sizeof(s_pending_src_cs) - 1);
+                                strncpy(s_pending_src_cs, "CQ", sizeof(s_pending_src_cs) - 1);
                                 s_pending_src_cs[sizeof(s_pending_src_cs) - 1] = '\0';
                                 s_cmd_service_active = true;
                                 s_last_cmd_time_ms = HAL_GetTick();
@@ -1056,7 +1056,7 @@ int main(void) {
                                     static const uint8_t snap_cmd[13] = {0x53, 0x04, 0xCC, 0x5E, 0xBC, 0,0,0,0,0,0,0,0};
                                     memcpy(s_pending_cmd, snap_cmd, 13);
                                     s_pending_cmd_len = 13;
-                                    strncpy(s_pending_src_cs, "GROUND", sizeof(s_pending_src_cs) - 1);
+                                    strncpy(s_pending_src_cs, "CQ", sizeof(s_pending_src_cs) - 1);
                                     s_pending_src_cs[sizeof(s_pending_src_cs) - 1] = '\0';
                                     s_cmd_service_active = true;
                                     s_last_cmd_time_ms = HAL_GetTick();
@@ -1068,7 +1068,7 @@ int main(void) {
                                     static const uint8_t rcam_cmd[13] = {0x53, 0x04, 0xCC, 0x5E, 0xBD, 0,0,0,0,0,0,0,0};
                                     memcpy(s_pending_cmd, rcam_cmd, 13);
                                     s_pending_cmd_len = 13;
-                                    strncpy(s_pending_src_cs, "GROUND", sizeof(s_pending_src_cs) - 1);
+                                    strncpy(s_pending_src_cs, "CQ", sizeof(s_pending_src_cs) - 1);
                                     s_pending_src_cs[sizeof(s_pending_src_cs) - 1] = '\0';
                                     s_cmd_service_active = true;
                                     s_last_cmd_time_ms = HAL_GetTick();
