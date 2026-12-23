@@ -118,7 +118,8 @@ struct shared_status_s
 
 static inline uint32_t sat_get_power_mode(void)
 {
-  if (SHARED_STATUS->magic == SHARED_STATUS_MAGIC)
+  if (SHARED_STATUS->magic == SHARED_STATUS_MAGIC &&
+      SHARED_STATUS->power_mode <= SAT_POWER_MODE_CRITICAL)
     {
       return SHARED_STATUS->power_mode;
     }

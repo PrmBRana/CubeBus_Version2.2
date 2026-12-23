@@ -118,6 +118,12 @@ struct shared_status_s
 
 static inline void sat_set_downlink_active(bool active)
 {
+  if (SHARED_STATUS->magic != SHARED_STATUS_MAGIC)
+    {
+      SHARED_STATUS->m4_paused = 0U;
+      SHARED_STATUS->power_mode = SAT_POWER_MODE_NORMAL;
+      SHARED_STATUS->batt_mv = 0U;
+    }
   SHARED_STATUS->magic = SHARED_STATUS_MAGIC;
   SHARED_STATUS->downlink_active = active ? 1U : 0U;
   __asm__ volatile ("dmb" ::: "memory");
@@ -147,7 +153,8 @@ static inline void sat_set_power_mode(uint32_t mode, uint32_t batt_mv)
 
 static inline uint32_t sat_get_power_mode(void)
 {
-  if (SHARED_STATUS->magic == SHARED_STATUS_MAGIC)
+  if (SHARED_STATUS->magic == SHARED_STATUS_MAGIC &&
+      SHARED_STATUS->power_mode <= SAT_POWER_MODE_CRITICAL)
     {
       return SHARED_STATUS->power_mode;
     }

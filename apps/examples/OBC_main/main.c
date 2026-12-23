@@ -577,6 +577,10 @@ static void perform_telemetry_cycle(void)
         {
           float batt_v = convert_channel(adc1_data[0], &g_adc1_cfg[0], NULL, NULL);
           uint32_t prev_mode = sat_get_power_mode();
+          if (prev_mode > SAT_POWER_MODE_CRITICAL)
+            {
+              prev_mode = SAT_POWER_MODE_NORMAL;
+            }
           uint32_t new_mode = prev_mode;
           /* 80 mV hysteresis prevents mode flapping during RF TX voltage sag */
           if (batt_v < 3.48f)
