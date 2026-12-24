@@ -489,15 +489,15 @@ static void Sat_Forward_Command_To_M4(const uint8_t *cmd, uint16_t len)
 
 static void M0_Display_CW_Signal(const char *beacon_name, const char *callsign, const char *msg, uint32_t cycle)
 {
-    uart1_puts("\r\n========================================================================\r\n");
+    uart1_puts("\r\n====================================\r\n");
     uart1_printf(">>> [STATE_CW | CYCLE #%lu] TRANSMITTING MORSE CW SIGNAL: %s <<<\r\n", (unsigned long)cycle, beacon_name);
-    uart1_puts("========================================================================\r\n");
+    uart1_puts("====================================\r\n");
     uart1_puts("  Downlink RF Carrier : 437.375 MHz (CW OOK Morse Keying)\r\n");
     uart1_puts("  Morse Speed         : 15 WPM (Dit = 80ms, Dah = 240ms)\r\n");
     uart1_puts("  RF Front-End State  : 3.3V External Power Amplifier Active (PC2=1)\r\n");
     uart1_printf("  Transmitted Callsign: \"%s\"\r\n", callsign);
     uart1_printf("  Live Telemetry Text : \"%s\"\r\n", msg);
-    uart1_puts("========================================================================\r\n");
+    uart1_puts("====================================\r\n");
 }
 
 /* All TX goes through RadioApp_Send() - same shared arm sequence as
@@ -563,12 +563,12 @@ static void Transmit_Burst_50(void) {
     uint8_t ax25_clean[AX25_MAX_FRAME_SIZE];
     uint16_t ax25_len = Protocol_GetLastTxAx25Frame(ax25_clean, sizeof(ax25_clean));
     if (ax25_len > 0) {
-        uart1_puts("\r\n========================================================================\r\n");
+        uart1_puts("\r\n====================================\r\n");
         uart1_printf(">>> [AX.25 TX FRAME (Starts with 0x7E, %u Bytes, Unscrambled)] <<<\r\n", ax25_len);
-        uart1_puts("========================================================================\r\n");
+        uart1_puts("====================================\r\n");
         Print_Hex_Bytes(ax25_clean, ax25_len);
         Print_AX25_Fields("TX AX.25 FRAME", ax25_clean, ax25_len);
-        uart1_puts("========================================================================\r\n");
+        uart1_puts("====================================\r\n");
     }
 
     uart1_printf(">>> [TX ON-AIR G3RUH SCRAMBLED BYTES (%u Bytes)] <<<\r\n", frame_size);
@@ -619,12 +619,12 @@ int main(void) {
 
     const SatelliteConfig_t *cfg = Satellite_GetConfig();
 
-    uart1_puts("\r\n======================================================================\r\n");
+    uart1_puts("\r\n====================================\r\n");
     uart1_puts(" STM32WL55 AX.25 + G3RUH 3-STATE MISSION EXECUTIVE READY\r\n");
     uart1_puts(" FW-ID: SAT-G3RUH-UPLINK8\r\n");
     uart1_puts(" RX: 435.313 MHz | preamble+sync 93 0B 51 DE | 13B 0x53 trim\r\n");
     uart1_puts(" CYCLE: CW1 -> LISTEN -> CW2 -> LISTEN\r\n");
-    uart1_puts("======================================================================\r\n");
+    uart1_puts("====================================\r\n");
 
     RadioEvents_t events = {
         .TxDone = OnTxDone,
@@ -677,11 +677,25 @@ int main(void) {
              * ================================================================
              */
             case STATE_CW: {
+                static uint8_t s_crit_sec = 0;
+                static bool s_was_critical = false;
+
                 if (sat_get_power_mode() == SAT_POWER_MODE_CRITICAL) {
                     /* Critical mode (<3.48V): stop CW and stop listening until >=3.50V */
                     SUBGRF_SetStandby(STDBY_XOSC);
+                    if (!s_was_critical || s_crit_sec >= 10U) {
+                        s_crit_sec = 0;
+                        uart1_puts("[M0+ CRIT <3.48V]\r\n");
+                    }
+                    s_crit_sec++;
+                    s_was_critical = true;
                     HAL_Delay(1000);
                     break;
+                }
+                if (s_was_critical) {
+                    s_was_critical = false;
+                    s_crit_sec = 0;
+                    uart1_puts("[M0+ REC >=3.50V] CW/RX ON\r\n");
                 }
 
                 uint32_t now = HAL_GetTick();

@@ -406,7 +406,7 @@ void Satellite_CW_Abort_To_Rx(void) {
 }
 
 void Satellite_Hold_Continuous_Carrier(uint32_t seconds) {
-    uart1_puts("\r\n============================================================\r\n");
+    uart1_puts("\r\n====================================\r\n");
     uart1_printf(">>> STARTING CONTINUOUS CARRIER HOLD (%lu SECONDS) <<<\r\n", (unsigned long)seconds);
     uart1_printf(" Frequency : %lu.%03lu MHz\r\n",
                  (unsigned long)(s_config.radio.txFrequency / 1000000UL),
@@ -415,7 +415,7 @@ void Satellite_Hold_Continuous_Carrier(uint32_t seconds) {
                  (s_config.txPowerDbm != 0) ? s_config.txPowerDbm : RADIO_TX_POWER_DBM,
                  (s_config.rfSwitchConfig == RBI_SWITCH_RFO_HP) ? "HP" : "LP");
     uart1_puts(" Ideal for spectrum analyzer / oscilloscope RF power probing\r\n");
-    uart1_puts("============================================================\r\n");
+    uart1_puts("====================================\r\n");
 
     Satellite_CW_Prepare();
     Satellite_CW_CarrierOn();
@@ -435,7 +435,7 @@ void Satellite_Hold_Continuous_Carrier(uint32_t seconds) {
 }
 
 void Satellite_Hold_Continuous_Carrier_5V(uint32_t seconds) {
-    uart1_puts("\r\n============================================================\r\n");
+    uart1_puts("\r\n====================================\r\n");
     uart1_printf(">>> STARTING 5V PA CONTINUOUS CARRIER HOLD (%lu SECONDS) <<<\r\n", (unsigned long)seconds);
     uart1_printf(" Frequency : %lu.%03lu MHz\r\n",
                  (unsigned long)(s_config.radio.txFrequency / 1000000UL),
@@ -444,7 +444,7 @@ void Satellite_Hold_Continuous_Carrier_5V(uint32_t seconds) {
     uart1_printf(" Power     : +%d dBm (5V External PA PC3 / SI2, Boost PA0 ON)\r\n", power);
     uart1_puts(" Pure unmodulated CW carrier for Spectrum Analyzer / Power Meter\r\n");
     uart1_puts(" Eliminates GMSK modulation spreading to verify true 27 dBm saturation\r\n");
-    uart1_puts("============================================================\r\n");
+    uart1_puts("====================================\r\n");
 
     uint8_t pa_sel = RFO_LP;
     SUBGRF_SetStandby(STDBY_XOSC);
@@ -663,9 +663,9 @@ void Satellite_Init(const SatelliteConfig_t *config) {
 
     /* 7. Structured M0+ Initialization Logs */
     uart1_puts("\r\n\r\n");
-    uart1_puts("======================================================================\r\n");
+    uart1_puts("====================================\r\n");
     uart1_puts("     STM32WL55 CORTEX-M0+ SATELLITE RADIO SYSTEM INITIALIZING         \r\n");
-    uart1_puts("======================================================================\r\n");
+    uart1_puts("====================================\r\n");
     uart1_puts("[INIT] 1. SystemCoreClock & HAL Base Initialized .......... [OK]\r\n");
 
     /* Read and display hardware reset reason from RCC->CSR */
@@ -723,9 +723,9 @@ void Satellite_Init(const SatelliteConfig_t *config) {
                  s_config.radio.destCallsign, s_config.radio.destSSID);
     uart1_puts("       - Supported Modes    : 1) CW Morse Beacon (Keying)\r\n");
     uart1_puts("                              2) GMSK AX.25 UI Frame + G3RUH\r\n");
-    uart1_puts("======================================================================\r\n");
+    uart1_puts("====================================\r\n");
     uart1_puts("[INIT COMPLETE] Satellite Application Ready.\r\n");
-    uart1_puts("======================================================================\r\n\r\n");
+    uart1_puts("====================================\r\n\r\n");
 }
 
 /*
@@ -755,7 +755,7 @@ bool Satellite_Send_CW_Beacon(uint32_t cycle,
 
     int8_t power = (s_config.txPowerDbm != 0) ? s_config.txPowerDbm : RADIO_TX_POWER_DBM;
 
-    uart1_puts("\r\n============================================================\r\n");
+    uart1_puts("\r\n====================================\r\n");
     uart1_printf(">>> [CYCLE #%lu: TRANSMITTING COMPLETE %s BEACON] <<<\r\n",
                  (unsigned long)cycle, name ? name : "CW");
     uart1_printf(" Downlink Frequency : %lu.%03lu MHz | Power: +%d dBm\r\n",
@@ -769,7 +769,7 @@ bool Satellite_Send_CW_Beacon(uint32_t cycle,
     uart1_printf(" Morse Unit         : %lu ms\r\n", (unsigned long)unit_ms);
     uart1_printf(" Callsign           : \"%s\"\r\n", callsign);
     uart1_printf(" Payload Message    : \"%s\"\r\n", msg);
-    uart1_puts("============================================================\r\n");
+    uart1_puts("====================================\r\n");
 
     Satellite_CW_Prepare();
 
@@ -824,7 +824,7 @@ bool Satellite_Run_CW_Session_Ex(uint32_t cycle,
 
     int8_t power = (s_config.txPowerDbm != 0) ? s_config.txPowerDbm : RADIO_TX_POWER_DBM;
 
-    uart1_puts("\r\n============================================================\r\n");
+    uart1_puts("\r\n====================================\r\n");
     uart1_printf(">>> [CYCLE #%lu: STARTING CW MORSE SESSION] <<<\r\n", (unsigned long)cycle);
     uart1_printf(" Downlink Frequency : %lu.%03lu MHz | Power: +%d dBm\r\n",
                  (unsigned long)(s_config.radio.txFrequency / 1000000UL),
@@ -836,7 +836,7 @@ bool Satellite_Run_CW_Session_Ex(uint32_t cycle,
     uart1_puts(" Modulation         : Continuous Wave (CW / Carrier Keying)\r\n");
     uart1_printf(" Morse Unit         : %lu ms\r\n", (unsigned long)unit_ms);
     uart1_printf(" Session Duration   : %lu Seconds\r\n", (unsigned long)(duration_ms / 1000));
-    uart1_puts("============================================================\r\n");
+    uart1_puts("====================================\r\n");
 
     Satellite_CW_Prepare();
     uint32_t cw_start_time = Get_Time_Ms();
@@ -1056,7 +1056,7 @@ void Satellite_Run_GMSK_Burst_Session_Ex(uint32_t cycle,
     int8_t power = RADIO_GMSK_TX_POWER_DBM;
     uint32_t bitrate = (s_config.bitrateBps > 0) ? s_config.bitrateBps : RADIO_BIT_RATE_BPS;
 
-    uart1_puts("============================================================\r\n");
+    uart1_puts("====================================\r\n");
     uart1_printf(">>> [CYCLE #%lu: STARTING GMSK BURST SESSION] <<<\r\n", (unsigned long)cycle);
     uart1_printf(" Downlink Frequency : %lu.%03lu MHz | Power: +%d dBm\r\n",
                  (unsigned long)(s_config.radio.txFrequency / 1000000UL),
@@ -1079,7 +1079,7 @@ void Satellite_Run_GMSK_Burst_Session_Ex(uint32_t cycle,
     if (is_beacon) {
         uart1_printf(" Payload Type       : Live %s (%u Bytes)\r\n", beacon_name, beacon_len);
     }
-    uart1_puts("============================================================\r\n");
+    uart1_puts("====================================\r\n");
 
     /* First enable 5V DC/DC (PA0) and 5V PA (PC3) before GMSK burst session starts */
     Satellite_SetDCDCHold(true);
@@ -1585,7 +1585,7 @@ void Satellite_Send_Camera_Image(uint16_t expected_chunks, bool local_dummy)
     uart1_printf(" Amplifier : %s\r\n", cam_pa_str);
     uart1_puts(" Format    : JPEG 320x240 CubeSat Photo (Starts 0xFFD8, Ends 0xFFD9)\r\n");
     uart1_puts(" Transport : 128-Byte Chunks via M4 Ring Buffer (0xCAFE Protocol)\r\n");
-    uart1_puts("============================================================\r\n");
+    uart1_puts("====================================\r\n");
 
     Satellite_SetDCDCHold(true);
 
