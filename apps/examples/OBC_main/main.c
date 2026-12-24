@@ -575,6 +575,7 @@ static void perform_telemetry_cycle(void)
 
       if (true)
         {
+          static bool s_pwr_mode_inited = false;
           float batt_v = convert_channel(adc1_data[0], &g_adc1_cfg[0], NULL, NULL);
           uint32_t prev_mode = sat_get_power_mode();
           if (prev_mode > SAT_POWER_MODE_CRITICAL)
@@ -582,7 +583,23 @@ static void perform_telemetry_cycle(void)
               prev_mode = SAT_POWER_MODE_NORMAL;
             }
           uint32_t new_mode = prev_mode;
-          if (batt_v < 3.48f)
+          if (!s_pwr_mode_inited)
+            {
+              s_pwr_mode_inited = true;
+              if (batt_v < 3.52f)
+                {
+                  new_mode = SAT_POWER_MODE_CRITICAL;
+                }
+              else if (batt_v <= 3.66f)
+                {
+                  new_mode = SAT_POWER_MODE_SAFE;
+                }
+              else
+                {
+                  new_mode = SAT_POWER_MODE_NORMAL;
+                }
+            }
+          else if (batt_v < 3.48f)
             {
               new_mode = SAT_POWER_MODE_CRITICAL;
             }
