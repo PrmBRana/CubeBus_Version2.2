@@ -581,25 +581,42 @@ static void perform_telemetry_cycle(void)
             {
               prev_mode = SAT_POWER_MODE_NORMAL;
             }
-          uint32_t new_mode;
-          if (batt_v > 3.66f)
-            {
-              new_mode = SAT_POWER_MODE_NORMAL;
-            }
-          else if (batt_v >= 3.50f)
-            {
-              new_mode = SAT_POWER_MODE_SAFE;
-            }
-          else
+          uint32_t new_mode = prev_mode;
+          if (batt_v < 3.48f)
             {
               new_mode = SAT_POWER_MODE_CRITICAL;
+            }
+          else if (prev_mode == SAT_POWER_MODE_CRITICAL)
+            {
+              if (batt_v >= 3.68f)
+                {
+                  new_mode = SAT_POWER_MODE_NORMAL;
+                }
+              else if (batt_v >= 3.50f)
+                {
+                  new_mode = SAT_POWER_MODE_SAFE;
+                }
+            }
+          else if (prev_mode == SAT_POWER_MODE_SAFE)
+            {
+              if (batt_v >= 3.68f)
+                {
+                  new_mode = SAT_POWER_MODE_NORMAL;
+                }
+            }
+          else /* SAT_POWER_MODE_NORMAL */
+            {
+              if (batt_v <= 3.66f)
+                {
+                  new_mode = SAT_POWER_MODE_SAFE;
+                }
             }
           sat_set_power_mode(new_mode, (uint32_t)(batt_v * 1000.0f));
           if (new_mode != prev_mode)
             {
-              const char *mname = (new_mode == SAT_POWER_MODE_NORMAL) ? "NORMAL (>3.66V)" :
-                                  (new_mode == SAT_POWER_MODE_SAFE)   ? "SAFE (3.50-3.66V)" :
-                                                                        "CRITICAL (<3.50V)";
+              const char *mname = (new_mode == SAT_POWER_MODE_NORMAL) ? "NORMAL (>3.66V, rec >=3.68V)" :
+                                  (new_mode == SAT_POWER_MODE_SAFE)   ? "SAFE (3.48-3.66V, rec >=3.50V)" :
+                                                                        "CRITICAL (<3.48V)";
               printf("[OBC_MAIN] [POWER_MODE] Transition -> %s (V_bat=%.2f V)\n",
                      mname, (double)batt_v);
             }
@@ -6355,14 +6372,14 @@ static void process_ground_commands(void)
 
         if (cur_pwr_mode == SAT_POWER_MODE_CRITICAL)
           {
-            printf("[OBC_MAIN] [CRITICAL MODE <3.50V] Rejecting command (NACK)\n");
+            printf("[OBC_MAIN] [CRITICAL MODE <3.48V] Rejecting command (NACK)\n");
             SHARED_FLASH_REQ->seq = 0;
             ipcc_m4_send(IPCC_CH_COMMAND);
             return;
           }
         if (cur_pwr_mode == SAT_POWER_MODE_SAFE && !is_ping_cmd)
           {
-            printf("[OBC_MAIN] [SAFE MODE 3.50-3.66V] Only CW/Ping allowed -> NACK\n");
+            printf("[OBC_MAIN] [SAFE MODE 3.48-3.66V] Only CW/Ping allowed -> NACK\n");
             SHARED_FLASH_REQ->seq = 0;
             ipcc_m4_send(IPCC_CH_COMMAND);
             return;
