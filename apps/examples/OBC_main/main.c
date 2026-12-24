@@ -850,7 +850,7 @@ static void perform_telemetry_cycle(void)
 
 static int16_t pack_i16(float value)
 {
-  float r = roundf(value);
+  float r = truncf(value);
 
   if (r != r)
     {
