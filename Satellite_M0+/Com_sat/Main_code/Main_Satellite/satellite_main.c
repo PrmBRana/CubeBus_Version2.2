@@ -681,7 +681,7 @@ int main(void) {
                 static bool s_was_critical = false;
 
                 if (sat_get_power_mode() == SAT_POWER_MODE_CRITICAL) {
-                    /* Critical mode (<3.48V): stop CW and stop listening until >=3.50V */
+                    /* Critical mode (<3.48V): stop CW and stop listening until >=3.52V */
                     SUBGRF_SetStandby(STDBY_XOSC);
                     if (!s_was_critical || s_crit_sec >= 10U) {
                         s_crit_sec = 0;
@@ -695,7 +695,7 @@ int main(void) {
                 if (s_was_critical) {
                     s_was_critical = false;
                     s_crit_sec = 0;
-                    uart1_puts("[M0+ REC >=3.50V] CW/RX ON\r\n");
+                    uart1_puts("[M0+ REC >=3.52V] CW/RX ON\r\n");
                 }
 
                 uint32_t now = HAL_GetTick();
@@ -840,7 +840,7 @@ int main(void) {
                     rx_done_flag = 0;
 
                     if (sat_get_power_mode() == SAT_POWER_MODE_CRITICAL) {
-                    /* Critical mode (<3.48V): stop CW and stop listening until >=3.50V */
+                    /* Critical mode (<3.48V): stop CW and stop listening until >=3.52V */
                     SUBGRF_SetStandby(STDBY_XOSC);
                     HAL_Delay(1000);
                     break;

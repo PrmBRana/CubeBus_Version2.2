@@ -588,18 +588,18 @@ static void perform_telemetry_cycle(void)
             }
           else if (prev_mode == SAT_POWER_MODE_CRITICAL)
             {
-              if (batt_v >= 3.68f)
+              if (batt_v >= 3.70f)
                 {
                   new_mode = SAT_POWER_MODE_NORMAL;
                 }
-              else if (batt_v >= 3.50f)
+              else if (batt_v >= 3.52f)
                 {
                   new_mode = SAT_POWER_MODE_SAFE;
                 }
             }
           else if (prev_mode == SAT_POWER_MODE_SAFE)
             {
-              if (batt_v >= 3.68f)
+              if (batt_v >= 3.70f)
                 {
                   new_mode = SAT_POWER_MODE_NORMAL;
                 }
@@ -614,8 +614,8 @@ static void perform_telemetry_cycle(void)
           sat_set_power_mode(new_mode, (uint32_t)(batt_v * 1000.0f));
           if (new_mode != prev_mode)
             {
-              const char *mname = (new_mode == SAT_POWER_MODE_NORMAL) ? "NORMAL (>3.66V, rec >=3.68V)" :
-                                  (new_mode == SAT_POWER_MODE_SAFE)   ? "SAFE (3.48-3.66V, rec >=3.50V)" :
+              const char *mname = (new_mode == SAT_POWER_MODE_NORMAL) ? "NORMAL (>3.66V, rec >=3.70V)" :
+                                  (new_mode == SAT_POWER_MODE_SAFE)   ? "SAFE (3.48-3.66V, rec >=3.52V)" :
                                                                         "CRITICAL (<3.48V)";
               printf("[OBC_MAIN] [POWER_MODE] Transition -> %s (V_bat=%.2f V)\n",
                      mname, (double)batt_v);
