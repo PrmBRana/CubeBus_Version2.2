@@ -678,7 +678,7 @@ int main(void) {
              */
             case STATE_CW: {
                 if (sat_get_power_mode() == SAT_POWER_MODE_CRITICAL) {
-                    /* Critical mode (<3.48V): stop CW and stop listening until >=3.48V */
+                    /* Critical mode (<3.50V): stop CW and stop listening until >=3.50V */
                     SUBGRF_SetStandby(STDBY_XOSC);
                     HAL_Delay(1000);
                     break;
@@ -774,7 +774,7 @@ int main(void) {
              */
             case STATE_COMMAND_LISTEN: {
                 if (sat_get_power_mode() == SAT_POWER_MODE_CRITICAL) {
-                    /* Critical mode (<3.48V): stop listening and wait in STATE_CW */
+                    /* Critical mode (<3.50V): stop listening and wait in STATE_CW */
                     SUBGRF_SetStandby(STDBY_XOSC);
                     app_state = STATE_CW;
                     break;
@@ -826,7 +826,7 @@ int main(void) {
                     rx_done_flag = 0;
 
                     if (sat_get_power_mode() == SAT_POWER_MODE_CRITICAL) {
-                    /* Critical mode (<3.48V): stop CW and stop listening until >=3.48V */
+                    /* Critical mode (<3.50V): stop CW and stop listening until >=3.50V */
                     SUBGRF_SetStandby(STDBY_XOSC);
                     HAL_Delay(1000);
                     break;

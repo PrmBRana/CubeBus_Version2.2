@@ -101,8 +101,8 @@ struct shared_ring_rx
 #define SHARED_STATUS_MAGIC    0x53544154UL /* "STAT" */
 
 #define SAT_POWER_MODE_NORMAL    0U  /* V_bat > 3.66 V */
-#define SAT_POWER_MODE_SAFE      1U  /* 3.48 V <= V_bat <= 3.66 V */
-#define SAT_POWER_MODE_CRITICAL  2U  /* V_bat < 3.48 V */
+#define SAT_POWER_MODE_SAFE      1U  /* 3.50 V <= V_bat <= 3.66 V */
+#define SAT_POWER_MODE_CRITICAL  2U  /* V_bat < 3.50 V */
 
 struct shared_status_s
 {
